@@ -42,6 +42,19 @@
         </div>
 
         <div class="top-actions">
+          <button id="btnSound" type="button" class="icon-btn active" aria-pressed="true" title="เปิด/ปิดเสียงแจ้งเตือนเมื่อพบใบหน้าใหม่">
+            <svg id="iconSoundOn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+              <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+            </svg>
+            <svg id="iconSoundOff" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="display: none;">
+              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+              <line x1="22" y1="9" x2="16" y2="15"/>
+              <line x1="16" y1="9" x2="22" y2="15"/>
+            </svg>
+          </button>
+
           <button id="btnFlipCamera" class="icon-btn" title="สลับกล้องหน้า/หลัง" disabled>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/>
@@ -67,7 +80,7 @@
               <circle cx="9" cy="9" r="2"/>
               <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
             </svg>
-            <span class="btn-label">อัปโหลดรูป</span>
+            <span class="btn-label">รูปภาพ</span>
           </button>
           <input id="photoFileInput" type="file" accept="image/*" hidden />
 
@@ -92,15 +105,31 @@
         <img id="photoPreview" alt="ภาพที่กำลังวิเคราะห์" />
         <canvas id="overlayCanvas"></canvas>
 
+        <!-- Non-blocking Live Alert Banner for Newly Detected Unknown Faces -->
+        <div id="newFaceAlert" class="live-alert-banner" role="alert" aria-live="assertive">
+          <img id="alertFaceThumb" class="alert-thumb" alt="ใบหน้าใหม่ที่ตรวจพบ" />
+          <div class="alert-content">
+            <div class="alert-title-row">
+              <span class="alert-badge">พบใบหน้าใหม่</span>
+              <span id="alertFaceMeta" class="alert-meta">—</span>
+            </div>
+            <div class="alert-quick-form">
+              <input id="alertQuickNameInput" class="alert-input" type="text" maxlength="60" placeholder="พิมพ์ชื่อเพื่อบันทึกทันที..." autocomplete="off" />
+              <button id="btnAlertQuickSave" type="button" class="alert-save-btn">บันทึก</button>
+            </div>
+          </div>
+          <button id="btnDismissAlert" type="button" class="mini-btn" title="ปิดแจ้งเตือนนี้" aria-label="ปิด">✕</button>
+        </div>
+
         <!-- Initial Start / Permission Overlay -->
         <div id="startOverlay" class="start-overlay">
           <div class="start-card">
             <div class="start-icon">
               <img src="./icons/icon-192.png" alt="BioLens Icon" />
             </div>
-            <h2>ระบบตรวจจับใบหน้า รูปร่าง และมือ</h2>
+            <h2>ตรวจจับต่อเนื่องแบบเรียลไทม์ (Live)</h2>
             <p>
-              วิเคราะห์สัดส่วนใบหน้า ทรงหน้า ท่าทางร่างกาย โครงกระดูกมือ และจดจำชื่อใบหน้าแบบเรียลไทม์ ประมวลผลและบันทึกข้อมูลทั้งหมดไว้ในเครื่องของคุณเท่านั้น
+              เปิดกล้องค้างไว้โดยไม่ต้องถ่าย ระบบจะวิเคราะห์สัดส่วนใบหน้า รูปร่าง มือ จดจำบุคคลทันที และแจ้งเตือนพร้อมให้ตั้งชื่อเมื่อพบใบหน้าใหม่
             </p>
 
             <div class="start-actions">
@@ -109,7 +138,7 @@
                   <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
                   <circle cx="12" cy="13" r="3"/>
                 </svg>
-                เปิดกล้องและเริ่มตรวจจับ
+                เปิดกล้องตรวจจับต่อเนื่องแบบสด
               </button>
               <button id="btnStartPhoto" class="btn-secondary">
                 เลือกรูปภาพจากเครื่องเพื่อทดสอบวิเคราะห์
@@ -294,32 +323,51 @@
           </div>
         </section>
 
-        <!-- TAB 4: SAVED FACES REGISTRY (IndexedDB) -->
+        <!-- TAB 4: SAVED FACES & LIVE SIGHTINGS LOG -->
         <section id="pane-facesdb" class="tab-pane">
-          <div class="db-toolbar">
-            <button id="btnSaveFaceFromDb" class="btn-primary" disabled>
-              + บันทึกใบหน้าที่ตรวจพบตอนนี้
-            </button>
+          <div class="mode-switch" id="dbSubTabs">
+            <button type="button" data-sub="live" class="active">แจ้งเตือนสด (<span id="liveLogCount">0</span>)</button>
+            <button type="button" data-sub="saved">รายชื่อในเครื่อง (<span id="savedCountInline">0</span>)</button>
+          </div>
 
-            <div class="db-actions-row">
-              <button id="btnExportFaces" class="btn-secondary">ส่งออกรายชื่อ (JSON)</button>
-              <button id="btnImportFaces" class="btn-secondary">นำเข้ารายชื่อ</button>
-              <input id="importJsonInput" type="file" accept="application/json" hidden />
+          <div id="subPaneLive" class="face-list">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px;">
+              <span style="font-size: 12px; color: var(--ink-secondary);">บันทึกบุคคลที่เดินผ่านกล้องแบบเรียลไทม์</span>
+              <button id="btnClearSightings" class="mini-btn" style="padding: 0 10px; font-size: 11.5px;">ล้างประวัติ</button>
             </div>
-
-            <div class="threshold-box">
-              <div class="threshold-header">
-                <span>เกณฑ์ความแม่นยำในการจดจำ</span>
-                <span id="thresholdVal" class="mono">74%</span>
+            <div id="liveSightingsList" class="face-list">
+              <div class="empty-state">
+                เมื่อเปิดกล้องต่อเนื่อง ระบบจะบันทึกประวัติการพบทั้งใบหน้าที่รู้จักและใบหน้าใหม่ที่นี่โดยอัตโนมัติ
               </div>
-              <input id="thresholdSlider" type="range" min="55" max="92" value="74" step="1" />
             </div>
           </div>
 
-          <div id="savedFacesList" class="face-list">
-            <div class="empty-state">
-              ยังไม่มีใบหน้าที่บันทึกไว้ในเครื่องนี้<br />
-              หันหน้าเข้ากล้องแล้วกด <strong>บันทึกชื่อใบหน้า</strong>
+          <div id="subPaneSaved" class="face-list" style="display: none;">
+            <div class="db-toolbar">
+              <button id="btnSaveFaceFromDb" class="btn-primary" disabled>
+                + บันทึกใบหน้าที่ตรวจพบตอนนี้
+              </button>
+
+              <div class="db-actions-row">
+                <button id="btnExportFaces" class="btn-secondary">ส่งออกรายชื่อ (JSON)</button>
+                <button id="btnImportFaces" class="btn-secondary">นำเข้ารายชื่อ</button>
+                <input id="importJsonInput" type="file" accept="application/json" hidden />
+              </div>
+
+              <div class="threshold-box">
+                <div class="threshold-header">
+                  <span>เกณฑ์ความแม่นยำในการจดจำ</span>
+                  <span id="thresholdVal" class="mono">74%</span>
+                </div>
+                <input id="thresholdSlider" type="range" min="55" max="92" value="74" step="1" />
+              </div>
+            </div>
+
+            <div id="savedFacesList" class="face-list">
+              <div class="empty-state">
+                ยังไม่มีใบหน้าที่บันทึกไว้ในเครื่องนี้<br />
+                หันหน้าเข้ากล้องแล้วกด <strong>บันทึกชื่อใบหน้า</strong>
+              </div>
             </div>
           </div>
         </section>

@@ -159,7 +159,7 @@ export function captureFaceThumbnail(sourceEl, bbox, srcW, srcH, mirrored = fals
 /**
  * Compute hybrid similarity score (0..100) between a live face and a stored sample
  */
-function compareHybrid(liveDesc, sample) {
+export function compareHybrid(liveDesc, sample) {
   const gSim = cosineSim(liveDesc.geom, sample.geom);
   // Map geometric cosine [0.80..0.995] smoothly onto [0..1] for finer human discrimination
   const gCalib = Math.max(0, Math.min(1, (gSim - 0.72) / 0.275));

@@ -1,7 +1,8 @@
 /**
- * BioLens Main Application Controller
- * Manages iPad camera lifecycle, Photo Upload analysis, real-time detection loop,
- * telemetry panel updates, Face DB enrollment/CRUD, and snapshot composition.
+ * BioLens Main Application Controller (Continuous Live Sentinel Mode)
+ * Manages always-on iPad camera monitoring, WakeLock, temporal face tracking,
+ * real-time new-face alerts with inline quick-naming, sightings log,
+ * telemetry tables, IndexedDB Face DB, and snapshot export.
  */
 
 import { VisionEngine } from './vision.js';
@@ -12,10 +13,12 @@ import {
   extractAppearanceDescriptor,
   captureFaceThumbnail
 } from './face-db.js';
+import { LiveFaceTracker, SoundAlert } from './live-tracker.js';
 import { renderOverlay } from './renderer.js';
 
 const vision = new VisionEngine();
 const faceDB = new FaceRegistryDB();
+const soundAlert = new SoundAlert();
 
 // Application state
 const appState = {
@@ -24,6 +27,7 @@ const appState = {
   mirrored: true,
   frozen: false,
   stream: null,
+  wakeLock: null,
   rafId: null,
   lastVideoTime: -1,
   lastUiUpdate: 0,
@@ -47,7 +51,10 @@ const appState = {
   snapshots: [],
   activeSnapIndex: 0,
   pendingEnroll: null,
-  enrollMode: 'new'
+  enrollMode: 'new',
+  activeAlert: null,
+  alertHideTimer: null,
+  dbSubTab: 'live'
 };
 
 // DOM References
@@ -66,6 +73,9 @@ const els = {
   statusText: $('statusText'),
   fpsReadout: $('fpsReadout'),
 
+  btnSound: $('btnSound'),
+  iconSoundOn: $('iconSoundOn'),
+  iconSoundOff: $('iconSoundOff'),
   btnStartCamera: $('btnStartCamera'),
   btnStartPhoto: $('btnStartPhoto'),
   btnStartDemo: $('btnStartDemo'),
@@ -81,6 +91,14 @@ const els = {
   btnOpenSnapshots: $('btnOpenSnapshots'),
   latestSnapImg: $('latestSnapImg'),
   snapCountBadge: $('snapCountBadge'),
+
+  // Live New-Face Alert Banner
+  newFaceAlert: $('newFaceAlert'),
+  alertFaceThumb: $('alertFaceThumb'),
+  alertFaceMeta: $('alertFaceMeta'),
+  alertQuickNameInput: $('alertQuickNameInput'),
+  btnAlertQuickSave: $('btnAlertQuickSave'),
+  btnDismissAlert: $('btnDismissAlert'),
 
   telemetryPanel: $('telemetryPanel'),
   tabFaceSub: $('tabFaceSub'),
@@ -126,8 +144,15 @@ const els = {
   mHipAngles: $('mHipAngles'),
   mKneeAngles: $('mKneeAngles'),
 
-  // Hands & Face DB
+  // Hands, Live Sightings & Face DB
   handsContainer: $('handsContainer'),
+  dbSubTabs: $('dbSubTabs'),
+  liveLogCount: $('liveLogCount'),
+  savedCountInline: $('savedCountInline'),
+  subPaneLive: $('subPaneLive'),
+  subPaneSaved: $('subPaneSaved'),
+  btnClearSightings: $('btnClearSightings'),
+  liveSightingsList: $('liveSightingsList'),
   savedFacesList: $('savedFacesList'),
   thresholdSlider: $('thresholdSlider'),
   thresholdVal: $('thresholdVal'),
@@ -165,6 +190,23 @@ const els = {
 const ctx = els.canvas.getContext('2d');
 let toastTimer = null;
 
+// Continuous Live Tracker wired to visual + audio alerts
+const liveTracker = new LiveFaceTracker({
+  unknownHoldMs: 950,
+  unknownCooldownMs: 30000,
+  knownCooldownMs: 20000,
+  onNewFaceAlert: (alertEvt) => {
+    soundAlert.playNewFaceChime();
+    showNewFaceAlertBanner(alertEvt);
+    renderSightingsList();
+  },
+  onKnownFaceSeen: (evt) => {
+    soundAlert.playKnownFaceChime();
+    showToast(`ตรวจพบ ${evt.name} (${evt.score}%)`);
+    renderSightingsList();
+  }
+});
+
 function showToast(msg) {
   els.toast.textContent = msg;
   els.toast.classList.add('show');
@@ -186,6 +228,120 @@ function clearStartError() {
   els.startError.classList.remove('visible');
   els.startError.textContent = '';
 }
+
+function syncSoundIcon() {
+  els.btnSound.classList.toggle('active', soundAlert.enabled);
+  els.btnSound.setAttribute('aria-pressed', String(soundAlert.enabled));
+  els.iconSoundOn.style.display = soundAlert.enabled ? 'block' : 'none';
+  els.iconSoundOff.style.display = soundAlert.enabled ? 'none' : 'block';
+}
+
+/* ==========================================================================
+   Screen WakeLock (keeps iPad awake during hands-free live monitoring)
+   ========================================================================== */
+
+async function requestWakeLock() {
+  if (!('wakeLock' in navigator)) return;
+  try {
+    if (appState.wakeLock) return;
+    appState.wakeLock = await navigator.wakeLock.request('screen');
+    appState.wakeLock.addEventListener('release', () => {
+      appState.wakeLock = null;
+    });
+  } catch (err) {
+    // WakeLock may fail when battery saver is active or tab not visible
+  }
+}
+
+async function releaseWakeLock() {
+  if (appState.wakeLock) {
+    try {
+      await appState.wakeLock.release();
+    } catch (_) {}
+    appState.wakeLock = null;
+  }
+}
+
+/* ==========================================================================
+   Non-Blocking New-Face Alert Banner (Inline Quick-Name Save)
+   ========================================================================== */
+
+function formatTime(ts) {
+  return new Date(ts).toLocaleTimeString('th-TH', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  });
+}
+
+function showNewFaceAlertBanner(alertEvt) {
+  appState.activeAlert = alertEvt;
+  els.alertFaceThumb.src = alertEvt.thumbnail;
+  els.alertFaceMeta.textContent = `${alertEvt.faceShape.split(' ')[0]} • ${formatTime(alertEvt.timestamp)}`;
+  els.alertQuickNameInput.value = '';
+  els.newFaceAlert.classList.add('visible');
+  scheduleAlertAutoHide();
+}
+
+function scheduleAlertAutoHide() {
+  clearTimeout(appState.alertHideTimer);
+  appState.alertHideTimer = setTimeout(() => {
+    // Never auto-dismiss while user is actively typing a name
+    if (document.activeElement === els.alertQuickNameInput || els.alertQuickNameInput.value.trim()) {
+      scheduleAlertAutoHide();
+      return;
+    }
+    dismissNewFaceAlertBanner();
+  }, 15000);
+}
+
+function dismissNewFaceAlertBanner() {
+  clearTimeout(appState.alertHideTimer);
+  els.newFaceAlert.classList.remove('visible');
+  appState.activeAlert = null;
+}
+
+async function quickSaveFromAlertBanner() {
+  const alertEvt = appState.activeAlert;
+  if (!alertEvt) return;
+
+  const name = els.alertQuickNameInput.value.trim();
+  if (!name) {
+    // If empty, open full enrollment modal with this captured face
+    openSaveFaceModalFromPayload({
+      descriptor: alertEvt.descriptor,
+      thumbnail: alertEvt.thumbnail,
+      faceShape: alertEvt.faceShape
+    });
+    return;
+  }
+
+  try {
+    const saved = await faceDB.addNewFace({
+      name,
+      note: '',
+      thumbnail: alertEvt.thumbnail,
+      faceShape: alertEvt.faceShape,
+      descriptor: alertEvt.descriptor
+    });
+    liveTracker.markDescriptorAsSaved(alertEvt.descriptor, saved);
+    dismissNewFaceAlertBanner();
+    renderSavedFacesList();
+    renderSightingsList();
+    showToast(`บันทึกชื่อ "${name}" สำเร็จ — ระบบจดจำทันที`);
+
+    if (appState.sourceType === 'photo') {
+      runPhotoDetection();
+    }
+  } catch (err) {
+    console.error('[App] Quick save failed:', err);
+    showToast('บันทึกใบหน้าไม่สำเร็จ');
+  }
+}
+
+/* ==========================================================================
+   Canvas Sizing & Active Source Helpers
+   ========================================================================== */
 
 function updateCanvasSize() {
   const rect = els.viewfinder.getBoundingClientRect();
@@ -222,7 +378,7 @@ function getActiveSource() {
 }
 
 /* ==========================================================================
-   Vision Initialization & Camera Control
+   Vision Initialization & Continuous Camera Lifecycle
    ========================================================================== */
 
 async function ensureVisionReady() {
@@ -254,33 +410,30 @@ function stopCameraStream() {
     appState.stream = null;
   }
   els.video.srcObject = null;
+  releaseWakeLock();
 }
 
-async function startCamera(facingMode = appState.facingMode) {
-  clearStartError();
+async function startCamera(facingMode = appState.facingMode, { silent = false } = {}) {
+  if (!silent) {
+    clearStartError();
+    soundAlert.unlock();
+  }
   els.btnStartCamera.disabled = true;
 
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
     els.btnStartCamera.disabled = false;
-    setStatus('error', 'ไม่รองรับกล้อง');
-    showStartError(
-      'เบราว์เซอร์ไม่อนุญาตให้เข้าถึงกล้อง (Safari บน iPad จำเป็นต้องเปิดผ่าน HTTPS) คุณสามารถทดสอบด้วยปุ่ม "เลือกรูปภาพจากเครื่อง" แทนได้ทันที'
-    );
+    if (!silent) {
+      setStatus('error', 'ไม่รองรับกล้อง');
+      showStartError(
+        'เบราว์เซอร์ไม่อนุญาตให้เข้าถึงกล้อง (Safari บน iPad จำเป็นต้องเปิดผ่าน HTTPS) คุณสามารถทดสอบด้วยภาพตัวอย่างแทนได้ทันที'
+      );
+    }
     return;
   }
 
-  const ok = await ensureVisionReady();
-  if (!ok) {
-    els.btnStartCamera.disabled = false;
-    return;
-  }
-
-  stopCameraStream();
-  setStatus('loading', 'กำลังเปิดกล้อง...');
-
+  let stream;
   try {
-    await vision.setRunningMode('VIDEO');
-    const stream = await navigator.mediaDevices.getUserMedia({
+    stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
       video: {
         facingMode: { ideal: facingMode },
@@ -288,48 +441,68 @@ async function startCamera(facingMode = appState.facingMode) {
         height: { ideal: 720 }
       }
     });
-
-    appState.stream = stream;
-    appState.facingMode = facingMode;
-    appState.mirrored = facingMode === 'user';
-    appState.sourceType = 'camera';
-    appState.frozen = false;
-
-    els.video.srcObject = stream;
-    els.video.classList.toggle('mirrored', appState.mirrored);
-    els.video.style.display = 'block';
-    els.photoPreview.style.display = 'none';
-    els.btnMirror.classList.toggle('active', appState.mirrored);
-
-    await els.video.play();
-
-    els.startOverlay.classList.add('hidden');
-    els.btnFlipCamera.disabled = false;
-    els.btnFreeze.disabled = false;
-    els.btnShutter.disabled = false;
-    els.btnStartCamera.disabled = false;
-
-    setStatus('live', facingMode === 'user' ? 'กล้องหน้า • กำลังตรวจจับ' : 'กล้องหลัง • กำลังตรวจจับ');
-    startDetectionLoop();
   } catch (err) {
-    console.error('[App] Camera error:', err);
     els.btnStartCamera.disabled = false;
+    if (silent) {
+      // Quietly wait for user to tap start button on iPad Safari
+      setStatus('', 'แตะเพื่อเปิดกล้องสด');
+      return;
+    }
+    console.error('[App] Camera error:', err);
     setStatus('error', 'เปิดกล้องไม่สำเร็จ');
     const msg =
       err.name === 'NotAllowedError'
         ? 'ยังไม่ได้รับอนุญาตให้ใช้กล้อง กรุณาอนุญาตสิทธิ์กล้องในการตั้งค่า Safari หรือทดสอบด้วยรูปภาพแทน'
-        : `ไม่สามารถเปิดกล้องได้ (${err.message || err.name}) — คุณสามารถใช้โหมดอัปโหลดรูปภาพเพื่อทดสอบได้`;
+        : `ไม่สามารถเปิดกล้องได้ (${err.message || err.name}) — คุณสามารถใช้โหมดทดสอบภาพตัวอย่างได้`;
     showStartError(msg);
+    return;
   }
+
+  const ok = await ensureVisionReady();
+  if (!ok) {
+    stream.getTracks().forEach((t) => t.stop());
+    els.btnStartCamera.disabled = false;
+    return;
+  }
+
+  stopCameraStream();
+  liveTracker.resetTracks();
+  await vision.setRunningMode('VIDEO');
+
+  appState.stream = stream;
+  appState.facingMode = facingMode;
+  appState.mirrored = facingMode === 'user';
+  appState.sourceType = 'camera';
+  appState.frozen = false;
+
+  els.video.srcObject = stream;
+  els.video.classList.toggle('mirrored', appState.mirrored);
+  els.video.style.display = 'block';
+  els.photoPreview.style.display = 'none';
+  els.btnMirror.classList.toggle('active', appState.mirrored);
+
+  await els.video.play();
+  requestWakeLock();
+
+  els.startOverlay.classList.add('hidden');
+  els.btnFlipCamera.disabled = false;
+  els.btnFreeze.disabled = false;
+  els.btnShutter.disabled = false;
+  els.btnStartCamera.disabled = false;
+
+  setStatus('live', facingMode === 'user' ? 'LIVE • กล้องหน้าต่อเนื่อง' : 'LIVE • กล้องหลังต่อเนื่อง');
+  startDetectionLoop();
 }
 
 async function analyzePhotoUrl(url, revokeAfterLoad = false) {
   if (!url) return;
   clearStartError();
+  soundAlert.unlock();
   const ok = await ensureVisionReady();
   if (!ok) return;
 
   stopCameraStream();
+  liveTracker.resetTracks();
   await vision.setRunningMode('IMAGE');
 
   els.photoPreview.onload = () => {
@@ -342,7 +515,7 @@ async function analyzePhotoUrl(url, revokeAfterLoad = false) {
     els.btnFlipCamera.disabled = false;
     els.btnFreeze.disabled = true;
     els.btnShutter.disabled = false;
-    setStatus('live', 'โหมดวิเคราะห์รูปภาพ');
+    setStatus('live', 'วิเคราะห์รูปภาพ');
     els.fpsReadout.textContent = 'STATIC';
     runPhotoDetection();
   };
@@ -360,18 +533,18 @@ function runPhotoDetection() {
   if (!src || appState.sourceType !== 'photo') return;
 
   const raw = vision.detectImage(src.el, appState.layers);
-  processDetectionResults(raw, src);
+  processDetectionResults(raw, src, { isStatic: true });
   drawCurrentOverlay(src);
   updateTelemetryUI();
 }
 
 /* ==========================================================================
-   Real-Time Detection Loop
+   Continuous Real-Time Detection Loop
    ========================================================================== */
 
-function processDetectionResults(raw, src) {
+function processDetectionResults(raw, src, { isStatic = false } = {}) {
   const faces = [];
-  const recognitions = [];
+  const rawRecognitions = [];
   const descriptors = [];
 
   if (raw.face?.faceLandmarks?.length) {
@@ -386,9 +559,12 @@ function processDetectionResults(raw, src) {
 
       faces.push(analysis);
       descriptors.push(descriptor);
-      recognitions.push(recog);
+      rawRecognitions.push(recog);
     }
   }
+
+  // Stabilize tracks across live frames and trigger new-face / known-face alerts
+  const recognitions = liveTracker.update(faces, descriptors, rawRecognitions, src, { isStatic });
 
   let pose = null;
   if (raw.pose?.landmarks?.length) {
@@ -400,7 +576,6 @@ function processDetectionResults(raw, src) {
     for (let i = 0; i < raw.hands.landmarks.length; i++) {
       const lm = raw.hands.landmarks[i];
       const rawLabel = raw.hands.handedness?.[i]?.[0]?.categoryName || '';
-      // MediaPipe reports handedness assuming unmirrored selfie view; flip label if mirrored so Left/Right match viewer
       const adjusted =
         src.mirrored && rawLabel
           ? rawLabel === 'Left'
@@ -445,19 +620,18 @@ function startDetectionLoop() {
     if (els.video.currentTime !== appState.lastVideoTime) {
       appState.lastVideoTime = els.video.currentTime;
       const raw = vision.detectVideoFrame(els.video, now, appState.layers);
-      processDetectionResults(raw, src);
+      processDetectionResults(raw, src, { isStatic: false });
       drawCurrentOverlay(src);
 
-      // FPS calculation
       appState.fpsFrames++;
       if (now - appState.fpsTime >= 650) {
         appState.fps = Math.round((appState.fpsFrames * 1000) / (now - appState.fpsTime));
         appState.fpsFrames = 0;
         appState.fpsTime = now;
-        els.fpsReadout.textContent = `${appState.fps} FPS`;
+        const faceCountStr = appState.latest.faces.length > 0 ? ` • ${appState.latest.faces.length} ใบหน้า` : '';
+        els.fpsReadout.textContent = `${appState.fps} FPS${faceCountStr}`;
       }
 
-      // Throttle DOM table updates to ~10Hz for silky smooth iPad rendering
       if (now - appState.lastUiUpdate >= 100) {
         appState.lastUiUpdate = now;
         updateTelemetryUI();
@@ -486,16 +660,16 @@ function updateTelemetryUI() {
 
     if (r?.matched) {
       els.recogName.textContent = r.face.name;
-      els.recogMeta.textContent = r.face.note || `บันทึกไว้ ${r.face.samples.length} ตัวอย่าง`;
+      els.recogMeta.textContent = r.face.note || `ยืนยันตัวตนอัตโนมัติ • ${r.face.samples.length} ตัวอย่าง`;
       els.recogScore.textContent = `${r.score}%`;
       els.recogScore.classList.add('matched');
     } else {
-      els.recogName.textContent = 'ยังไม่รู้จักใบหน้านี้';
+      els.recogName.textContent = r?.isNewAlerting ? 'พบใบหน้าใหม่!' : 'กำลังสแกนใบหน้า...';
       els.recogMeta.textContent =
         faceDB.faces.length > 0
-          ? `ใกล้เคียงสุด ${r?.score || 0}% — กด "บันทึกชื่อใบหน้า" เพื่อเพิ่มลงระบบ`
-          : 'กด "บันทึกชื่อใบหน้า" เพื่อบันทึกชื่อไว้ในเครื่อง';
-      els.recogScore.textContent = r?.score ? `${r.score}%` : 'NEW';
+          ? `ยังไม่พบในรายชื่อ (ใกล้สุด ${r?.score || 0}%) — พิมพ์ชื่อบันทึกได้ทันที`
+          : 'ยังไม่เคยบันทึกใบหน้านี้ — พิมพ์ชื่อบนแถบแจ้งเตือนหรือกดบันทึก';
+      els.recogScore.textContent = r?.isNewAlerting ? 'NEW' : `${r?.score || 0}%`;
       els.recogScore.classList.remove('matched');
     }
 
@@ -531,9 +705,9 @@ function updateTelemetryUI() {
     highlightMatchedFaceCard(r?.matched ? r.face.id : null);
   } else {
     els.tabFaceSub.textContent = '—';
-    els.recogName.textContent = 'รอตรวจจับใบหน้า...';
-    els.recogMeta.textContent = 'หันหน้าเข้ากล้องเพื่อระบุตัวตนหรือบันทึกชื่อ';
-    els.recogScore.textContent = '—';
+    els.recogName.textContent = 'กำลังเฝ้าระวังแบบสด...';
+    els.recogMeta.textContent = 'เปิดกล้องค้างไว้ได้ทันที ระบบจะวิเคราะห์และแจ้งเตือนอัตโนมัติเมื่อมีคนเข้ากรอบ';
+    els.recogScore.textContent = 'LIVE';
     els.recogScore.classList.remove('matched');
     els.faceShapeBadge.textContent = '—';
     els.headPoseBadge.textContent = '—';
@@ -591,8 +765,79 @@ function updateTelemetryUI() {
 }
 
 /* ==========================================================================
-   Saved Faces Registry UI & Enrollment Modal
+   Live Sightings Timeline & Saved Faces Registry
    ========================================================================== */
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderSightingsList() {
+  const list = liveTracker.sightings;
+  els.liveLogCount.textContent = String(list.length);
+
+  if (list.length === 0) {
+    els.liveSightingsList.innerHTML = `
+      <div class="empty-state">
+        เมื่อเปิดกล้องต่อเนื่อง ระบบจะบันทึกประวัติการพบทั้งใบหน้าที่รู้จักและใบหน้าใหม่ที่นี่โดยอัตโนมัติ
+      </div>`;
+    return;
+  }
+
+  els.liveSightingsList.innerHTML = list
+    .map((s) => {
+      const timeStr = formatTime(s.timestamp);
+      const shapeShort = s.faceShape ? s.faceShape.split(' ')[0] : '';
+
+      if (s.type === 'known') {
+        return `
+          <div class="face-card active-match">
+            <img class="face-avatar" src="${s.thumbnail || './icons/icon-192.png'}" alt="${escapeHtml(s.name)}" />
+            <div class="face-card-meta">
+              <div class="face-card-name">${escapeHtml(s.name)}</div>
+              <div class="face-card-sub">
+                <span class="sighting-tag known">จำได้ ${s.score}%</span>
+                <span class="mono">${timeStr}</span>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      if (s.savedAsName) {
+        return `
+          <div class="face-card">
+            <img class="face-avatar" src="${s.thumbnail || './icons/icon-192.png'}" alt="${escapeHtml(s.savedAsName)}" />
+            <div class="face-card-meta">
+              <div class="face-card-name">${escapeHtml(s.savedAsName)}</div>
+              <div class="face-card-sub">
+                <span class="sighting-tag known">บันทึกชื่อแล้ว</span>
+                <span class="mono">${timeStr}</span>
+              </div>
+            </div>
+          </div>`;
+      }
+
+      return `
+        <div class="face-card">
+          <img class="face-avatar" src="${s.thumbnail || './icons/icon-192.png'}" alt="ใบหน้าใหม่" />
+          <div class="face-card-meta">
+            <div class="face-card-name">พบใบหน้าใหม่</div>
+            <div class="face-card-sub">
+              <span class="sighting-tag unknown">${escapeHtml(shapeShort || 'ยังไม่รู้จัก')}</span>
+              <span class="mono">${timeStr}</span>
+            </div>
+          </div>
+          <div class="face-card-actions">
+            <button class="mini-btn accent" data-action="enroll-sighting" data-id="${s.id}">+ ตั้งชื่อ</button>
+          </div>
+        </div>`;
+    })
+    .join('');
+}
 
 function highlightMatchedFaceCard(matchedId) {
   const cards = els.savedFacesList.querySelectorAll('.face-card');
@@ -604,12 +849,13 @@ function highlightMatchedFaceCard(matchedId) {
 function renderSavedFacesList() {
   const list = faceDB.faces;
   els.tabDbSub.textContent = `${list.length} คน`;
+  els.savedCountInline.textContent = String(list.length);
 
   if (list.length === 0) {
     els.savedFacesList.innerHTML = `
       <div class="empty-state">
         ยังไม่มีใบหน้าที่บันทึกไว้ในเครื่องนี้<br />
-        หันหน้าเข้ากล้องแล้วกด <strong>บันทึกชื่อใบหน้า</strong>
+        เมื่อพบใบหน้าใหม่ สามารถพิมพ์ชื่อบนแถบแจ้งเตือนเพื่อบันทึกได้ทันที
       </div>`;
     return;
   }
@@ -638,12 +884,33 @@ function renderSavedFacesList() {
     .join('');
 }
 
-function escapeHtml(str) {
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+function setDbSubTab(sub) {
+  appState.dbSubTab = sub;
+  els.dbSubTabs.querySelectorAll('button').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.sub === sub);
+  });
+  els.subPaneLive.style.display = sub === 'live' ? 'flex' : 'none';
+  els.subPaneSaved.style.display = sub === 'saved' ? 'flex' : 'none';
+}
+
+function openSaveFaceModalFromPayload(payload) {
+  appState.pendingEnroll = payload;
+  els.enrollThumb.src = payload.thumbnail;
+  els.enrollShapeSummary.textContent = `ทรงหน้า: ${payload.faceShape || 'พร้อมบันทึก'}`;
+  els.faceNameInput.value = '';
+  els.faceNoteInput.value = '';
+
+  const hasExisting = faceDB.faces.length > 0;
+  els.existingFaceSelect.innerHTML = faceDB.faces
+    .map((f) => `<option value="${f.id}">${escapeHtml(f.name)} (${f.samples.length} ตัวอย่าง)</option>`)
+    .join('');
+
+  const existingTabBtn = els.enrollModeSwitch.querySelector('[data-mode="existing"]');
+  existingTabBtn.disabled = !hasExisting;
+  setEnrollMode('new');
+
+  els.saveFaceModal.classList.add('open');
+  setTimeout(() => els.faceNameInput.focus(), 100);
 }
 
 function openSaveFaceModal() {
@@ -657,29 +924,11 @@ function openSaveFaceModal() {
   const descriptor = appState.latest.descriptors[0];
   const thumbnail = captureFaceThumbnail(src.el, face.bbox, src.w, src.h, src.mirrored);
 
-  appState.pendingEnroll = {
+  openSaveFaceModalFromPayload({
     descriptor,
     thumbnail,
     faceShape: face.faceShape.label
-  };
-
-  els.enrollThumb.src = thumbnail;
-  els.enrollShapeSummary.textContent = `ทรงหน้า: ${face.faceShape.label}`;
-  els.faceNameInput.value = '';
-  els.faceNoteInput.value = '';
-
-  // Populate existing faces dropdown
-  const hasExisting = faceDB.faces.length > 0;
-  els.existingFaceSelect.innerHTML = faceDB.faces
-    .map((f) => `<option value="${f.id}">${escapeHtml(f.name)} (${f.samples.length} ตัวอย่าง)</option>`)
-    .join('');
-
-  const existingTabBtn = els.enrollModeSwitch.querySelector('[data-mode="existing"]');
-  existingTabBtn.disabled = !hasExisting;
-  setEnrollMode('new');
-
-  els.saveFaceModal.classList.add('open');
-  setTimeout(() => els.faceNameInput.focus(), 100);
+  });
 }
 
 function setEnrollMode(mode) {
@@ -696,6 +945,7 @@ async function confirmSaveFace() {
   const { descriptor, thumbnail, faceShape } = appState.pendingEnroll;
 
   try {
+    let savedRecord;
     if (appState.enrollMode === 'new') {
       const name = els.faceNameInput.value.trim();
       if (!name) {
@@ -703,7 +953,7 @@ async function confirmSaveFace() {
         els.faceNameInput.focus();
         return;
       }
-      await faceDB.addNewFace({
+      savedRecord = await faceDB.addNewFace({
         name,
         note: els.faceNoteInput.value,
         thumbnail,
@@ -713,11 +963,14 @@ async function confirmSaveFace() {
       showToast(`บันทึกชื่อ "${name}" ลงในเครื่องแล้ว`);
     } else {
       const id = els.existingFaceSelect.value;
-      const updated = await faceDB.addSampleToFace(id, descriptor, thumbnail);
-      showToast(`เพิ่มตัวอย่างใบหน้าให้ "${updated.name}" แล้ว (${updated.samples.length} ตัวอย่าง)`);
+      savedRecord = await faceDB.addSampleToFace(id, descriptor, thumbnail);
+      showToast(`เพิ่มตัวอย่างใบหน้าให้ "${savedRecord.name}" แล้ว (${savedRecord.samples.length} ตัวอย่าง)`);
     }
 
+    liveTracker.markDescriptorAsSaved(descriptor, savedRecord);
+    dismissNewFaceAlertBanner();
     renderSavedFacesList();
+    renderSightingsList();
     els.saveFaceModal.classList.remove('open');
     appState.pendingEnroll = null;
 
@@ -731,7 +984,7 @@ async function confirmSaveFace() {
 }
 
 /* ==========================================================================
-   Snapshot Composition (Video + Measurement Overlay + Metrics Footer)
+   Snapshot Composition
    ========================================================================== */
 
 function captureSnapshot() {
@@ -746,7 +999,6 @@ function captureSnapshot() {
   snapCanvas.height = outH + hudH;
   const sCtx = snapCanvas.getContext('2d');
 
-  // 1. Draw camera/photo frame
   sCtx.save();
   if (src.mirrored) {
     sCtx.translate(outW, 0);
@@ -755,14 +1007,12 @@ function captureSnapshot() {
   sCtx.drawImage(src.el, 0, 0, outW, outH);
   sCtx.restore();
 
-  // 2. Render exact measurement lines directly onto the photo space
   renderOverlay(sCtx, outW, outH, outW, outH, appState.latest, {
     fit: 'contain',
     mirrored: src.mirrored,
     layers: appState.layers
   });
 
-  // 3. Precision Telemetry Footer Bar
   sCtx.fillStyle = '#0c0f14';
   sCtx.fillRect(0, outH, outW, hudH);
   sCtx.strokeStyle = 'rgba(255,255,255,0.12)';
@@ -779,18 +1029,14 @@ function captureSnapshot() {
 
   const parts = ['BioLens'];
   if (f) {
-    const who = r?.matched ? `${r.face.name} (${r.score}%)` : 'ไม่ระบุชื่อ';
+    const who = r?.matched ? `${r.face.name} (${r.score}%)` : 'ใบหน้าใหม่';
     parts.push(`ใบหน้า: ${who}`);
     parts.push(`ทรง: ${f.faceShape.label.split(' ')[0]}`);
     parts.push(`L/W: ${f.lengthWidthRatio.toFixed(2)}`);
     parts.push(`สมมาตร: ${Math.round(f.symmetryPct)}%`);
   }
-  if (p) {
-    parts.push(`ท่าทาง: ${p.postureLabel}`);
-  }
-  if (handsCount > 0) {
-    parts.push(`มือ: ${handsCount} ข้าง`);
-  }
+  if (p) parts.push(`ท่าทาง: ${p.postureLabel}`);
+  if (handsCount > 0) parts.push(`มือ: ${handsCount} ข้าง`);
 
   const fontSize = Math.max(13, Math.round(hudH * 0.34));
   sCtx.fillStyle = '#f3f5f8';
@@ -798,7 +1044,7 @@ function captureSnapshot() {
   sCtx.textBaseline = 'middle';
   sCtx.fillText(parts.join('  |  '), 18, outH + hudH * 0.5);
 
-  const timeLabel = new Date().toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  const timeLabel = formatTime(Date.now());
   sCtx.textAlign = 'right';
   sCtx.fillStyle = '#9aa5b5';
   sCtx.fillText(timeLabel, outW - 18, outH + hudH * 0.5);
@@ -852,7 +1098,6 @@ function captureSnapshot() {
   els.btnOpenSnapshots.classList.add('has-snap');
   els.btnOpenSnapshots.disabled = false;
 
-  // Brief shutter flash feedback
   els.viewfinder.style.opacity = '0.55';
   setTimeout(() => {
     els.viewfinder.style.opacity = '1';
@@ -894,10 +1139,35 @@ function downloadBlob(blob, filename) {
 }
 
 /* ==========================================================================
-   Event Wiring & Initialization
+   Event Wiring & Auto-Start Initialization
    ========================================================================== */
 
 function bindEvents() {
+  // Unlock Web Audio on first user interaction for iPad Safari chime reliability
+  const unlockOnce = () => {
+    soundAlert.unlock();
+    window.removeEventListener('pointerdown', unlockOnce);
+  };
+  window.addEventListener('pointerdown', unlockOnce, { passive: true });
+
+  // Re-acquire WakeLock if user returns to the Safari/PWA tab
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && appState.sourceType === 'camera') {
+      requestWakeLock();
+    }
+  });
+
+  els.btnSound.addEventListener('click', () => {
+    soundAlert.setEnabled(!soundAlert.enabled);
+    syncSoundIcon();
+    if (soundAlert.enabled) {
+      soundAlert.playKnownFaceChime();
+      showToast('เปิดเสียงแจ้งเตือนแล้ว');
+    } else {
+      showToast('ปิดเสียงแจ้งเตือนแล้ว');
+    }
+  });
+
   els.btnStartCamera.addEventListener('click', () => startCamera(appState.facingMode));
   els.btnStartPhoto.addEventListener('click', () => els.photoFileInput.click());
   els.btnStartDemo?.addEventListener('click', () => analyzePhotoUrl('./assets/demo-sample.jpg', false));
@@ -930,7 +1200,7 @@ function bindEvents() {
       setStatus('loading', 'หยุดภาพชั่วคราว');
     } else {
       els.video.play();
-      setStatus('live', appState.facingMode === 'user' ? 'กล้องหน้า • กำลังตรวจจับ' : 'กล้องหลัง • กำลังตรวจจับ');
+      setStatus('live', appState.facingMode === 'user' ? 'LIVE • กล้องหน้าต่อเนื่อง' : 'LIVE • กล้องหลังต่อเนื่อง');
     }
   });
 
@@ -939,6 +1209,13 @@ function bindEvents() {
     els.btnTogglePanel.classList.toggle('active', !collapsed);
     setTimeout(() => drawCurrentOverlay(getActiveSource()), 240);
   });
+
+  // Live New-Face Alert Banner controls
+  els.btnAlertQuickSave.addEventListener('click', quickSaveFromAlertBanner);
+  els.alertQuickNameInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') quickSaveFromAlertBanner();
+  });
+  els.btnDismissAlert.addEventListener('click', dismissNewFaceAlertBanner);
 
   // Layer toggles
   document.querySelectorAll('.layer-pill').forEach((btn) => {
@@ -956,6 +1233,31 @@ function bindEvents() {
       const tab = btn.dataset.tab;
       document.querySelectorAll('.tab-btn').forEach((b) => b.classList.toggle('active', b === btn));
       document.querySelectorAll('.tab-pane').forEach((p) => p.classList.toggle('active', p.id === `pane-${tab}`));
+    });
+  });
+
+  // Sub-tabs inside รายชื่อ / แจ้งเตือนสด
+  els.dbSubTabs.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-sub]');
+    if (btn) setDbSubTab(btn.dataset.sub);
+  });
+
+  els.btnClearSightings.addEventListener('click', () => {
+    liveTracker.clearHistory();
+    renderSightingsList();
+    showToast('ล้างประวัติการตรวจพบสดแล้ว');
+  });
+
+  // Enroll directly from any "พบใบหน้าใหม่" sighting card (even after person leaves frame!)
+  els.liveSightingsList.addEventListener('click', (e) => {
+    const btn = e.target.closest('button[data-action="enroll-sighting"]');
+    if (!btn) return;
+    const sighting = liveTracker.sightings.find((s) => s.id === btn.dataset.id);
+    if (!sighting || !sighting.descriptor) return;
+    openSaveFaceModalFromPayload({
+      descriptor: sighting.descriptor,
+      thumbnail: sighting.thumbnail,
+      faceShape: sighting.faceShape
     });
   });
 
@@ -1082,7 +1384,6 @@ function bindEvents() {
     e.target.value = '';
   });
 
-  // Close modals on backdrop click
   [els.saveFaceModal, els.snapshotModal].forEach((modal) => {
     modal.addEventListener('click', (e) => {
       if (e.target === modal) modal.classList.remove('open');
@@ -1096,14 +1397,27 @@ function bindEvents() {
 
 async function bootstrap() {
   await faceDB.init();
+  syncSoundIcon();
   bindEvents();
   renderSavedFacesList();
+  renderSightingsList();
 
-  // Register PWA Service Worker
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch((err) => {
       console.warn('[PWA] SW registration skipped:', err);
     });
+  }
+
+  // Attempt automatic continuous live camera start when permission is already granted
+  try {
+    if (navigator.permissions && navigator.permissions.query) {
+      const perm = await navigator.permissions.query({ name: 'camera' });
+      if (perm.state === 'granted') {
+        startCamera('user', { silent: true });
+      }
+    }
+  } catch (_) {
+    // Safari does not always support permissions.query({ name: 'camera' }); keep 1-tap start ready
   }
 }
 

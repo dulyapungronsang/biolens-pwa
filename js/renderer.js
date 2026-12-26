@@ -139,11 +139,12 @@ function drawFaceRecognitionFrame(ctx, face, recognition, proj) {
   const corner = Math.max(14, Math.min(26, (right - left) * 0.14));
 
   const isMatched = recognition?.matched;
-  const accent = isMatched ? '#22c55e' : '#22d3ee';
+  const isNewAlert = !isMatched && recognition?.isNewAlerting;
+  const accent = isMatched ? '#22c55e' : isNewAlert ? '#f59e0b' : '#22d3ee';
 
   ctx.save();
   ctx.strokeStyle = accent;
-  ctx.lineWidth = 2;
+  ctx.lineWidth = isNewAlert ? 2.4 : 2;
   ctx.beginPath();
   // Top-left
   ctx.moveTo(left, top + corner); ctx.lineTo(left, top); ctx.lineTo(left + corner, top);
@@ -156,17 +157,24 @@ function drawFaceRecognitionFrame(ctx, face, recognition, proj) {
   ctx.stroke();
 
   // Name & Shape Tag above frame
+  const shapeShort = face.faceShape.label.split(' ')[0];
   const nameText = isMatched
     ? `${recognition.face.name}  •  ${recognition.score}%`
-    : `ยังไม่รู้จัก  •  ${face.faceShape.label.split(' ')[0]}`;
+    : isNewAlert
+      ? `พบใบหน้าใหม่  •  ${shapeShort}`
+      : `กำลังตรวจจับ  •  ${shapeShort}`;
   const cx = (left + right) * 0.5;
   drawPillLabel(
     ctx,
     nameText,
     cx,
     Math.max(22, top - 14),
-    isMatched ? 'rgba(13, 38, 24, 0.9)' : 'rgba(12, 18, 26, 0.88)',
-    isMatched ? '#86efac' : '#cffafe',
+    isMatched
+      ? 'rgba(13, 38, 24, 0.92)'
+      : isNewAlert
+        ? 'rgba(42, 26, 8, 0.92)'
+        : 'rgba(12, 18, 26, 0.88)',
+    isMatched ? '#86efac' : isNewAlert ? '#fde68a' : '#cffafe',
     accent,
     12
   );

@@ -1249,6 +1249,166 @@ button:disabled {
 }
 
 /* ==========================================================================
+   Continuous Live Monitoring Indicator & New-Face Alert Banner
+   ========================================================================== */
+
+@keyframes livePulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.45; transform: scale(0.85); }
+}
+
+.status-dot.live {
+  background: var(--hue-ok);
+  animation: livePulse 1.8s ease-in-out infinite;
+}
+
+.live-alert-banner {
+  position: absolute;
+  top: calc(68px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%) translateY(-18px);
+  z-index: 30;
+  width: min(470px, calc(100% - 28px));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: rgba(16, 20, 27, 0.92);
+  border: 1px solid rgba(245, 158, 11, 0.55);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.52);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 220ms ease, transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 220ms ease;
+}
+
+.live-alert-banner.visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateX(-50%) translateY(0);
+}
+
+.alert-thumb {
+  width: 54px;
+  height: 54px;
+  border-radius: 11px;
+  object-fit: cover;
+  border: 1.5px solid rgba(245, 158, 11, 0.65);
+  background: #0d1015;
+  flex-shrink: 0;
+}
+
+.alert-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.alert-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.alert-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.2);
+  color: #fcd34d;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.alert-meta {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+
+.alert-quick-form {
+  display: flex;
+  gap: 6px;
+}
+
+.alert-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-subtle);
+  color: var(--ink-primary);
+  font-size: 13px;
+  outline: none;
+}
+
+.alert-input:focus {
+  border-color: var(--hue-body);
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.alert-save-btn {
+  height: 36px;
+  padding: 0 13px;
+  border-radius: 9px;
+  background: var(--hue-body);
+  color: #140f05;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  transition: opacity var(--transition), transform 100ms ease;
+}
+
+.alert-save-btn:hover {
+  opacity: 0.92;
+}
+
+.alert-save-btn:active {
+  transform: scale(0.96);
+}
+
+.sighting-tag {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 600;
+  margin-right: 5px;
+}
+
+.sighting-tag.unknown {
+  background: rgba(245, 158, 11, 0.18);
+  color: #fcd34d;
+}
+
+.sighting-tag.known {
+  background: rgba(34, 197, 94, 0.18);
+  color: #4ade80;
+}
+
+.mini-btn.accent {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fcd34d;
+  font-weight: 600;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+
+.mini-btn.accent:hover {
+  background: rgba(245, 158, 11, 0.3);
+}
+
+/* ==========================================================================
    Responsive Breakpoints (iPad Portrait & Narrow Screens)
    ========================================================================== */
 
