@@ -177,11 +177,12 @@ export class LiveFaceTracker {
 
       // Temporal voting to prevent single-frame flicker
       const smoothRec = this._stabilizeRecognition(track.history, rawRec);
-      stabilized.push({
+      const entry = {
         ...smoothRec,
         trackId: track.id,
         isNewAlerting: !smoothRec.matched && track.alertedUnknown
-      });
+      };
+      stabilized.push(entry);
 
       if (smoothRec.matched && smoothRec.face) {
         track.unknownSince = null;
@@ -218,6 +219,7 @@ export class LiveFaceTracker {
           );
           if (!alreadyRecentlyAlerted) {
             track.alertedUnknown = true;
+            entry.isNewAlerting = true;
             this.recentUnknownAlerts.push({ descriptor: desc, alertedAt: now, trackId: track.id });
 
             const thumbnail = captureFaceThumbnail(src.el, face.bbox, src.w, src.h, src.mirrored);
@@ -234,8 +236,8 @@ export class LiveFaceTracker {
             this._pushSighting(alertEvent);
             this.onNewFaceAlert(alertEvent);
           } else {
-            // Same unknown person still in cooldown; mark track so it displays "ใบหน้าใหม่" cleanly
             track.alertedUnknown = true;
+            entry.isNewAlerting = true;
           }
         }
       }

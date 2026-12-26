@@ -1409,6 +1409,163 @@ button:disabled {
 }
 
 /* ==========================================================================
+   Live Human Action HUD Pill, Body Segment Chips & Action Timeline
+   ========================================================================== */
+
+.live-action-hud {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  background: rgba(14, 19, 27, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
+  opacity: 0;
+  transform: translateY(8px);
+  pointer-events: none;
+  transition: opacity 180ms ease, transform 200ms ease;
+}
+
+.live-action-hud.visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.live-action-hud.wai-active {
+  border-color: rgba(251, 191, 36, 0.65);
+  background: rgba(34, 24, 10, 0.9);
+}
+
+.action-hud-icon {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.action-hud-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.action-hud-conf {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--hue-face);
+}
+
+.live-action-hud.wai-active .action-hud-conf {
+  color: #fcd34d;
+}
+
+.action-hero-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-hairline);
+}
+
+.action-hero-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.action-hero-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-hairline);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 19px;
+  flex-shrink: 0;
+}
+
+.action-hero-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.action-hero-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.segment-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.seg-chip {
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 500;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-hairline);
+  color: var(--ink-muted);
+  transition: background var(--transition), color var(--transition), border-color var(--transition);
+}
+
+.seg-chip.detected {
+  background: rgba(52, 211, 153, 0.14);
+  border-color: rgba(52, 211, 153, 0.38);
+  color: #6ee7b7;
+}
+
+.action-history-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.action-history-empty {
+  padding: 14px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  text-align: center;
+}
+
+.action-history-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.045);
+  font-size: 12.5px;
+}
+
+.action-history-row:first-child {
+  border-top: none;
+}
+
+.action-history-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink-primary);
+  font-weight: 500;
+}
+
+.action-history-time {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+/* ==========================================================================
    Responsive Breakpoints (iPad Portrait & Narrow Screens)
    ========================================================================== */
 

@@ -19,12 +19,24 @@ export const INNER_LIPS = [78, 191, 80, 81, 82, 13, 312, 311, 310, 415, 308, 324
 export const NOSE_BRIDGE = [168, 6, 197, 195, 5, 4, 1, 2];
 export const NOSE_BASE = [129, 98, 2, 327, 358];
 
-export const POSE_CONNECTIONS = [
-  [11, 12], [11, 23], [12, 24], [23, 24],
+export const POSE_TORSO_CONNECTIONS = [
+  [11, 12], [11, 23], [12, 24], [23, 24]
+];
+
+export const POSE_ARM_CONNECTIONS = [
   [11, 13], [13, 15], [12, 14], [14, 16],
-  [15, 17], [15, 19], [16, 18], [16, 20],
+  [15, 17], [15, 19], [16, 18], [16, 20]
+];
+
+export const POSE_LEG_CONNECTIONS = [
   [23, 25], [25, 27], [24, 26], [26, 28],
   [27, 29], [29, 31], [28, 30], [30, 32]
+];
+
+export const POSE_CONNECTIONS = [
+  ...POSE_TORSO_CONNECTIONS,
+  ...POSE_ARM_CONNECTIONS,
+  ...POSE_LEG_CONNECTIONS
 ];
 
 export const HAND_CONNECTIONS = [
@@ -365,6 +377,33 @@ export function analyzePose(landmarks, imgW, imgH) {
     rightKnee: vis(24) && vis(26) && vis(28) ? angleDeg2D(rHp, rKn, rAn, imgW, imgH) : null
   };
 
+  // Detailed Body Segment Lengths (Torso, Arms, Legs)
+  const leftUpperArm = vis(11) && vis(13) ? dist2D(lSh, lEl, imgW, imgH) : null;
+  const rightUpperArm = vis(12) && vis(14) ? dist2D(rSh, rEl, imgW, imgH) : null;
+  const leftForearm = vis(13) && vis(15) ? dist2D(lEl, lWr, imgW, imgH) : null;
+  const rightForearm = vis(14) && vis(16) ? dist2D(rEl, rWr, imgW, imgH) : null;
+  const leftArmTotal = leftUpperArm && leftForearm ? leftUpperArm + leftForearm : null;
+  const rightArmTotal = rightUpperArm && rightForearm ? rightUpperArm + rightForearm : null;
+
+  const leftThigh = vis(23) && vis(25) ? dist2D(lHp, lKn, imgW, imgH) : null;
+  const rightThigh = vis(24) && vis(26) ? dist2D(rHp, rKn, imgW, imgH) : null;
+  const leftShin = vis(25) && vis(27) ? dist2D(lKn, lAn, imgW, imgH) : null;
+  const rightShin = vis(26) && vis(28) ? dist2D(rKn, rAn, imgW, imgH) : null;
+  const leftLegTotal = leftThigh && leftShin ? leftThigh + leftShin : null;
+  const rightLegTotal = rightThigh && rightShin ? rightThigh + rightShin : null;
+
+  const torsoLength = shMid && hpMid ? dist2D(shMid, hpMid, imgW, imgH) : null;
+  const stanceWidth = vis(27) && vis(28) ? dist2D(lAn, rAn, imgW, imgH) : null;
+
+  const segments = {
+    head: vis(0),
+    torso: hasShoulders && hasHips,
+    leftArm: vis(11) && vis(13) && vis(15),
+    rightArm: vis(12) && vis(14) && vis(16),
+    leftLeg: vis(23) && vis(25) && vis(27),
+    rightLeg: vis(24) && vis(26) && vis(28)
+  };
+
   let postureLabel = 'สมดุลดี';
   if (shoulderTilt !== null && Math.abs(shoulderTilt) > 4.5) {
     postureLabel = shoulderTilt > 0 ? 'ไหล่เอียงซ้าย' : 'ไหล่เอียงขวา';
@@ -380,6 +419,15 @@ export function analyzePose(landmarks, imgW, imgH) {
     hipTilt,
     shoulderHipRatio,
     spineTilt,
+    torsoLength,
+    stanceWidth,
+    arms: {
+      leftUpperArm, rightUpperArm, leftForearm, rightForearm, leftArmTotal, rightArmTotal
+    },
+    legs: {
+      leftThigh, rightThigh, leftShin, rightShin, leftLegTotal, rightLegTotal
+    },
+    segments,
     shMid,
     hpMid,
     angles,

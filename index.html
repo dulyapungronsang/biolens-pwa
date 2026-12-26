@@ -162,6 +162,12 @@
 
       <!-- Bottom Camera & Layer Control Dock -->
       <div class="bottom-dock">
+        <div id="liveActionHud" class="live-action-hud" aria-live="polite">
+          <span id="liveActionIcon" class="action-hud-icon">🙏</span>
+          <span id="liveActionLabel" class="action-hud-label">กำลังวิเคราะห์ท่าทาง</span>
+          <span id="liveActionConf" class="action-hud-conf mono"></span>
+        </div>
+
         <div class="layer-strip" role="group" aria-label="ตัวเลือกชั้นข้อมูล">
           <button class="layer-pill active" data-layer="face"><span class="dot"></span>ใบหน้า</button>
           <button class="layer-pill active" data-layer="pose"><span class="dot"></span>รูปร่าง</button>
@@ -274,25 +280,44 @@
                 <tr><td>ขนาดจมูก (ยาว × กว้าง)</td><td id="mNoseDim">—</td></tr>
                 <tr><td>ความกว้างปาก / ระยะเปิดปาก</td><td id="mMouthDim">—</td></tr>
                 <tr><td>มุมศีรษะ (เอียง / หัน / ก้ม-เงย)</td><td id="mHeadAngles">—</td></tr>
+                <tr><td>คุณภาพมุมหน้า (ความแม่นยำ)</td><td id="mFaceQuality">—</td></tr>
               </tbody>
             </table>
           </div>
         </section>
 
-        <!-- TAB 2: BODY / POSE TELEMETRY -->
+        <!-- TAB 2: BODY SEGMENTS & HUMAN ACTIONS -->
         <section id="pane-pose" class="tab-pane">
+          <div class="action-hero-card">
+            <div class="action-hero-top">
+              <span id="actionHeroIcon" class="action-hero-icon">●</span>
+              <div class="action-hero-meta">
+                <span class="identity-label">การกระทำและท่าทางปัจจุบัน</span>
+                <span id="actionHeroTitle" class="action-hero-title">รอตรวจจับท่าทาง...</span>
+                <span id="actionHeroSub" class="identity-meta">รองรับ พนมมือ/ไหว้, โบกมือ, กอดอก, เท้าสะเอว, ยกมือ, กางแขน, ย่อตัว ฯลฯ</span>
+              </div>
+              <span id="actionHeroConf" class="confidence-tag mono">—</span>
+            </div>
+            <div class="segment-chips" id="bodySegmentChips">
+              <span class="seg-chip" data-seg="head">ศีรษะ</span>
+              <span class="seg-chip" data-seg="torso">ลำตัว</span>
+              <span class="seg-chip" data-seg="leftArm">แขนซ้าย</span>
+              <span class="seg-chip" data-seg="rightArm">แขนขวา</span>
+              <span class="seg-chip" data-seg="leftLeg">ขาซ้าย</span>
+              <span class="seg-chip" data-seg="rightLeg">ขาขวา</span>
+            </div>
+          </div>
+
           <div class="metric-section">
             <div class="section-header">
-              <span>แนวสมดุลร่างกาย (33 จุด)</span>
+              <span>ลำตัวและสมดุลร่างกาย (Full 33 จุด)</span>
               <span id="postureBadge" class="section-badge body">—</span>
             </div>
             <table class="metric-table">
               <tbody>
-                <tr><td>ความกว้างไหล่</td><td id="mShoulderWidth">—</td></tr>
-                <tr><td>ความเอียงระดับไหล่</td><td id="mShoulderTilt">—</td></tr>
-                <tr><td>ความกว้างสะโพก</td><td id="mHipWidth">—</td></tr>
-                <tr><td>ความเอียงระดับสะโพก</td><td id="mHipTilt">—</td></tr>
-                <tr><td>อัตราส่วน ไหล่ : สะโพก</td><td id="mShoulderHipRatio">—</td></tr>
+                <tr><td>ความกว้างไหล่ / ความเอียงไหล่</td><td><span id="mShoulderWidth">—</span> / <span id="mShoulderTilt">—</span></td></tr>
+                <tr><td>ความกว้างสะโพก / ความเอียงสะโพก</td><td><span id="mHipWidth">—</span> / <span id="mHipTilt">—</span></td></tr>
+                <tr><td>ความยาวแกนลำตัว / ไหล่:สะโพก</td><td><span id="mTorsoLength">—</span> / <span id="mShoulderHipRatio">—</span></td></tr>
                 <tr><td>ความเอียงแกนลำตัวจากแนวดิ่ง</td><td id="mSpineTilt">—</td></tr>
               </tbody>
             </table>
@@ -300,17 +325,29 @@
 
           <div class="metric-section">
             <div class="section-header">
-              <span>มุมข้อต่อสำคัญ</span>
-              <span class="section-badge">องศา (°)</span>
+              <span>แขนและขา (ความยาวและมุมข้อต่อ)</span>
+              <span class="section-badge">px / องศา</span>
             </div>
             <table class="metric-table">
               <tbody>
-                <tr><td>ข้อศอกซ้าย / ขวา</td><td id="mElbowAngles">—</td></tr>
-                <tr><td>หัวไหล่ซ้าย / ขวา</td><td id="mShoulderAngles">—</td></tr>
-                <tr><td>สะโพกซ้าย / ขวา</td><td id="mHipAngles">—</td></tr>
-                <tr><td>หัวเข่าซ้าย / ขวา</td><td id="mKneeAngles">—</td></tr>
+                <tr><td>ความยาวแขน (ซ้าย / ขวา)</td><td id="mArmLengths">—</td></tr>
+                <tr><td>มุมข้อศอก (ซ้าย / ขวา)</td><td id="mElbowAngles">—</td></tr>
+                <tr><td>มุมหัวไหล่ (ซ้าย / ขวา)</td><td id="mShoulderAngles">—</td></tr>
+                <tr><td>ความยาวขา (ซ้าย / ขวา)</td><td id="mLegLengths">—</td></tr>
+                <tr><td>มุมสะโพก / หัวเข่า (ซ้าย–ขวา)</td><td><span id="mHipAngles">—</span> | <span id="mKneeAngles">—</span></td></tr>
+                <tr><td>ระยะกางเท้า (Stance)</td><td id="mStanceWidth">—</td></tr>
               </tbody>
             </table>
+          </div>
+
+          <div class="metric-section">
+            <div class="section-header">
+              <span>ประวัติการกระทำล่าสุด</span>
+              <button id="btnClearActions" class="mini-btn" style="height: 24px; font-size: 11px;">ล้าง</button>
+            </div>
+            <div id="actionHistoryList" class="action-history-list">
+              <div class="action-history-empty">เมื่อทำท่าทาง เช่น พนมมือ โบกมือ ชูมือ กอดอก จะถูกบันทึกที่นี่</div>
+            </div>
           </div>
         </section>
 

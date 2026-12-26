@@ -9,16 +9,18 @@ import { VisionEngine } from './vision.js';
 import { analyzeFace, analyzePose, analyzeHand } from './geometry.js';
 import {
   FaceRegistryDB,
-  extractGeometricDescriptor,
-  extractAppearanceDescriptor,
+  extractFullFaceDescriptor,
+  evaluateFaceQuality,
   captureFaceThumbnail
 } from './face-db.js';
 import { LiveFaceTracker, SoundAlert } from './live-tracker.js';
+import { ActionRecognizer } from './actions.js';
 import { renderOverlay } from './renderer.js';
 
 const vision = new VisionEngine();
 const faceDB = new FaceRegistryDB();
 const soundAlert = new SoundAlert();
+const actionRecognizer = new ActionRecognizer();
 
 // Application state
 const appState = {
@@ -106,6 +108,12 @@ const els = {
   tabHandsSub: $('tabHandsSub'),
   tabDbSub: $('tabDbSub'),
 
+  // Live Action HUD Pill
+  liveActionHud: $('liveActionHud'),
+  liveActionIcon: $('liveActionIcon'),
+  liveActionLabel: $('liveActionLabel'),
+  liveActionConf: $('liveActionConf'),
+
   // Face telemetry fields
   recogName: $('recogName'),
   recogMeta: $('recogMeta'),
@@ -130,19 +138,31 @@ const els = {
   mNoseDim: $('mNoseDim'),
   mMouthDim: $('mMouthDim'),
   mHeadAngles: $('mHeadAngles'),
+  mFaceQuality: $('mFaceQuality'),
 
-  // Pose telemetry fields
+  // Pose & Human Actions telemetry fields
+  actionHeroIcon: $('actionHeroIcon'),
+  actionHeroTitle: $('actionHeroTitle'),
+  actionHeroSub: $('actionHeroSub'),
+  actionHeroConf: $('actionHeroConf'),
+  bodySegmentChips: $('bodySegmentChips'),
   postureBadge: $('postureBadge'),
   mShoulderWidth: $('mShoulderWidth'),
   mShoulderTilt: $('mShoulderTilt'),
   mHipWidth: $('mHipWidth'),
   mHipTilt: $('mHipTilt'),
+  mTorsoLength: $('mTorsoLength'),
   mShoulderHipRatio: $('mShoulderHipRatio'),
   mSpineTilt: $('mSpineTilt'),
+  mArmLengths: $('mArmLengths'),
   mElbowAngles: $('mElbowAngles'),
   mShoulderAngles: $('mShoulderAngles'),
+  mLegLengths: $('mLegLengths'),
   mHipAngles: $('mHipAngles'),
   mKneeAngles: $('mKneeAngles'),
+  mStanceWidth: $('mStanceWidth'),
+  btnClearActions: $('btnClearActions'),
+  actionHistoryList: $('actionHistoryList'),
 
   // Hands, Live Sightings & Face DB
   handsContainer: $('handsContainer'),
@@ -546,19 +566,20 @@ function processDetectionResults(raw, src, { isStatic = false } = {}) {
   const faces = [];
   const rawRecognitions = [];
   const descriptors = [];
+  const qualities = [];
 
   if (raw.face?.faceLandmarks?.length) {
     for (let i = 0; i < raw.face.faceLandmarks.length; i++) {
       const lm = raw.face.faceLandmarks[i];
       const matrix = raw.face.facialTransformationMatrixes?.[i]?.data || null;
       const analysis = analyzeFace(lm, src.w, src.h, matrix);
-      const geom = extractGeometricDescriptor(lm);
-      const app = extractAppearanceDescriptor(src.el, lm, src.w, src.h);
-      const descriptor = { geom, app };
+      const descriptor = extractFullFaceDescriptor(src.el, lm, src.w, src.h);
+      const quality = evaluateFaceQuality(analysis);
       const recog = faceDB.recognize(descriptor);
 
       faces.push(analysis);
       descriptors.push(descriptor);
+      qualities.push(quality);
       rawRecognitions.push(recog);
     }
   }
@@ -586,7 +607,17 @@ function processDetectionResults(raw, src, { isStatic = false } = {}) {
     }
   }
 
-  appState.latest = { faces, recognitions, descriptors, pose, hands };
+  // Fused Human Action & Gesture Recognition (Wai / พนมมือ, waving, arms, legs, body)
+  const actions = actionRecognizer.update({
+    face: faces[0] || null,
+    pose,
+    hands,
+    imgW: src.w,
+    imgH: src.h,
+    isStatic
+  });
+
+  appState.latest = { faces, recognitions, descriptors, qualities, pose, hands, actions };
 
   const hasFace = faces.length > 0;
   els.btnSaveFaceQuick.disabled = !hasFace;
@@ -702,6 +733,11 @@ function updateTelemetryUI() {
     els.mMouthDim.textContent = `${Math.round(f.mouthWidth)} / ${Math.round(f.mouthOpen)} px`;
     els.mHeadAngles.textContent = `${Math.round(hp.roll)}° / ${Math.round(hp.yaw)}° / ${Math.round(hp.pitch)}°`;
 
+    const q = appState.latest.qualities?.[0];
+    if (els.mFaceQuality) {
+      els.mFaceQuality.textContent = q ? `${q.score}% • ${q.label}` : '—';
+    }
+
     highlightMatchedFaceCard(r?.matched ? r.face.id : null);
   } else {
     els.tabFaceSub.textContent = '—';
@@ -711,27 +747,72 @@ function updateTelemetryUI() {
     els.recogScore.classList.remove('matched');
     els.faceShapeBadge.textContent = '—';
     els.headPoseBadge.textContent = '—';
+    if (els.mFaceQuality) els.mFaceQuality.textContent = '—';
     highlightMatchedFaceCard(null);
   }
 
-  // --- POSE TAB ---
+  // --- LIVE ACTION HUD PILL ---
+  const actPrimary = appState.latest.actions?.primary || null;
+  const actSecondary = appState.latest.actions?.secondary || null;
+  if (actPrimary && actPrimary.code !== 'idle') {
+    els.liveActionIcon.textContent = actPrimary.icon;
+    els.liveActionLabel.textContent = actPrimary.label;
+    els.liveActionConf.textContent = `${actPrimary.confidence}%`;
+    els.liveActionHud.classList.add('visible');
+    els.liveActionHud.classList.toggle('wai-active', actPrimary.code === 'wai');
+  } else {
+    els.liveActionHud.classList.remove('visible', 'wai-active');
+  }
+
+  // --- POSE & ACTIONS TAB ---
+  if (actPrimary) {
+    els.actionHeroIcon.textContent = actPrimary.icon;
+    els.actionHeroTitle.textContent = actPrimary.label;
+    els.actionHeroSub.textContent = actSecondary
+      ? `${actPrimary.category} • ร่วมกับ: ${actSecondary.icon} ${actSecondary.label}`
+      : actPrimary.category;
+    els.actionHeroConf.textContent = `${actPrimary.confidence}%`;
+    els.actionHeroConf.classList.toggle('matched', actPrimary.code !== 'idle');
+  } else {
+    els.actionHeroIcon.textContent = '●';
+    els.actionHeroTitle.textContent = 'รอตรวจจับท่าทาง...';
+    els.actionHeroSub.textContent = 'รองรับ พนมมือ/ไหว้, โบกมือ, กอดอก, เท้าสะเอว, ยกมือ, กางแขน, ย่อตัว ฯลฯ';
+    els.actionHeroConf.textContent = '—';
+    els.actionHeroConf.classList.remove('matched');
+  }
+
+  // Update body segment lock-on chips
+  const segs = pose?.segments || {};
+  els.bodySegmentChips?.querySelectorAll('.seg-chip').forEach((chip) => {
+    const key = chip.dataset.seg;
+    chip.classList.toggle('detected', Boolean(segs[key] || (key === 'head' && faces.length > 0)));
+  });
+
   if (pose) {
-    els.tabPoseSub.textContent = pose.postureLabel;
+    els.tabPoseSub.textContent = actPrimary && actPrimary.code !== 'idle'
+      ? `${actPrimary.icon} ${actPrimary.label.split(' ')[0]}`
+      : pose.postureLabel;
     els.postureBadge.textContent = pose.postureLabel;
     els.mShoulderWidth.textContent = fmtPx(pose.shoulderWidth);
     els.mShoulderTilt.textContent = fmtDeg(pose.shoulderTilt);
     els.mHipWidth.textContent = fmtPx(pose.hipWidth);
     els.mHipTilt.textContent = fmtDeg(pose.hipTilt);
+    els.mTorsoLength.textContent = fmtPx(pose.torsoLength);
     els.mShoulderHipRatio.textContent = pose.shoulderHipRatio ? `${pose.shoulderHipRatio.toFixed(2)} : 1` : '—';
     els.mSpineTilt.textContent = fmtDeg(pose.spineTilt);
+    els.mArmLengths.textContent = `${fmtPx(pose.arms?.leftArmTotal)} / ${fmtPx(pose.arms?.rightArmTotal)}`;
     els.mElbowAngles.textContent = `${fmtAngle(pose.angles.leftElbow)} / ${fmtAngle(pose.angles.rightElbow)}`;
     els.mShoulderAngles.textContent = `${fmtAngle(pose.angles.leftShoulder)} / ${fmtAngle(pose.angles.rightShoulder)}`;
-    els.mHipAngles.textContent = `${fmtAngle(pose.angles.leftHip)} / ${fmtAngle(pose.angles.rightHip)}`;
-    els.mKneeAngles.textContent = `${fmtAngle(pose.angles.leftKnee)} / ${fmtAngle(pose.angles.rightKnee)}`;
+    els.mLegLengths.textContent = `${fmtPx(pose.legs?.leftLegTotal)} / ${fmtPx(pose.legs?.rightLegTotal)}`;
+    els.mHipAngles.textContent = `${fmtAngle(pose.angles.leftHip)}/${fmtAngle(pose.angles.rightHip)}`;
+    els.mKneeAngles.textContent = `${fmtAngle(pose.angles.leftKnee)}/${fmtAngle(pose.angles.rightKnee)}`;
+    els.mStanceWidth.textContent = fmtPx(pose.stanceWidth);
   } else {
-    els.tabPoseSub.textContent = '—';
+    els.tabPoseSub.textContent = actPrimary && actPrimary.code !== 'idle' ? `${actPrimary.icon} ท่ามือ` : '—';
     els.postureBadge.textContent = 'ไม่พบลำตัว';
   }
+
+  renderActionHistoryList();
 
   // --- HANDS TAB ---
   els.tabHandsSub.textContent = `${hands.length} ข้าง`;
@@ -774,6 +855,25 @@ function escapeHtml(str) {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+function renderActionHistoryList() {
+  if (!els.actionHistoryList) return;
+  const list = actionRecognizer.history;
+  if (list.length === 0) {
+    els.actionHistoryList.innerHTML =
+      '<div class="action-history-empty">เมื่อทำท่าทาง เช่น พนมมือ โบกมือ ชูมือ กอดอก จะถูกบันทึกที่นี่</div>';
+    return;
+  }
+  els.actionHistoryList.innerHTML = list
+    .map(
+      (a) => `
+      <div class="action-history-row">
+        <span class="action-history-name"><span>${a.icon}</span><span>${escapeHtml(a.label)}</span></span>
+        <span class="action-history-time mono">${a.confidence}% • ${formatTime(a.timestamp)}</span>
+      </div>`
+    )
+    .join('');
 }
 
 function renderSightingsList() {
@@ -1025,6 +1125,7 @@ function captureSnapshot() {
   const f = appState.latest.faces[0];
   const r = appState.latest.recognitions[0];
   const p = appState.latest.pose;
+  const act = appState.latest.actions?.primary;
   const handsCount = appState.latest.hands.length;
 
   const parts = ['BioLens'];
@@ -1032,10 +1133,9 @@ function captureSnapshot() {
     const who = r?.matched ? `${r.face.name} (${r.score}%)` : 'ใบหน้าใหม่';
     parts.push(`ใบหน้า: ${who}`);
     parts.push(`ทรง: ${f.faceShape.label.split(' ')[0]}`);
-    parts.push(`L/W: ${f.lengthWidthRatio.toFixed(2)}`);
-    parts.push(`สมมาตร: ${Math.round(f.symmetryPct)}%`);
   }
-  if (p) parts.push(`ท่าทาง: ${p.postureLabel}`);
+  if (act && act.code !== 'idle') parts.push(`ท่าทาง: ${act.label}`);
+  else if (p) parts.push(`สมดุล: ${p.postureLabel}`);
   if (handsCount > 0) parts.push(`มือ: ${handsCount} ข้าง`);
 
   const fontSize = Math.max(13, Math.round(hudH * 0.34));
@@ -1054,6 +1154,7 @@ function captureSnapshot() {
     capturedAt: new Date().toISOString(),
     recognizedName: r?.matched ? r.face.name : null,
     recognitionScore: r?.score || 0,
+    detectedAction: act ? { code: act.code, label: act.label, confidence: act.confidence } : null,
     face: f
       ? {
           shape: f.faceShape.label,
@@ -1075,6 +1176,11 @@ function captureSnapshot() {
     pose: p
       ? {
           posture: p.postureLabel,
+          segments: p.segments,
+          torsoLengthPx: p.torsoLength ? Math.round(p.torsoLength) : null,
+          stanceWidthPx: p.stanceWidth ? Math.round(p.stanceWidth) : null,
+          armsPx: p.arms,
+          legsPx: p.legs,
           shoulderTiltDeg: p.shoulderTilt !== null ? Number(p.shoulderTilt.toFixed(1)) : null,
           hipTiltDeg: p.hipTilt !== null ? Number(p.hipTilt.toFixed(1)) : null,
           spineTiltDeg: p.spineTilt !== null ? Number(p.spineTilt.toFixed(1)) : null,
@@ -1248,6 +1354,12 @@ function bindEvents() {
     showToast('ล้างประวัติการตรวจพบสดแล้ว');
   });
 
+  els.btnClearActions?.addEventListener('click', () => {
+    actionRecognizer.clearHistory();
+    renderActionHistoryList();
+    showToast('ล้างประวัติการกระทำแล้ว');
+  });
+
   // Enroll directly from any "พบใบหน้าใหม่" sighting card (even after person leaves frame!)
   els.liveSightingsList.addEventListener('click', (e) => {
     const btn = e.target.closest('button[data-action="enroll-sighting"]');
@@ -1406,6 +1518,17 @@ async function bootstrap() {
     navigator.serviceWorker.register('./sw.js').catch((err) => {
       console.warn('[PWA] SW registration skipped:', err);
     });
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const demoParam = params.get('demo');
+  if (demoParam === 'wai') {
+    analyzePhotoUrl('./assets/demo-wai.jpg', false);
+    return;
+  }
+  if (demoParam === 'sample') {
+    analyzePhotoUrl('./assets/demo-sample.jpg', false);
+    return;
   }
 
   // Attempt automatic continuous live camera start when permission is already granted

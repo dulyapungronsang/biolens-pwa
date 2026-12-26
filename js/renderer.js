@@ -14,7 +14,9 @@ import {
   INNER_LIPS,
   NOSE_BRIDGE,
   NOSE_BASE,
-  POSE_CONNECTIONS,
+  POSE_TORSO_CONNECTIONS,
+  POSE_ARM_CONNECTIONS,
+  POSE_LEG_CONNECTIONS,
   HAND_CONNECTIONS
 } from './geometry.js';
 
@@ -341,38 +343,49 @@ function drawPoseOverlay(ctx, pose, proj, layers) {
   const lm = pose.landmarks;
   const vis = (i) => (lm[i]?.visibility ?? 1) > 0.42;
 
-  // Skeleton connections
-  ctx.save();
-  ctx.strokeStyle = 'rgba(245, 158, 11, 0.8)';
-  ctx.lineWidth = 2.4;
-  ctx.lineCap = 'round';
-  for (const [i, j] of POSE_CONNECTIONS) {
-    if (!vis(i) || !vis(j)) continue;
-    const p1 = proj.pt(lm[i]);
-    const p2 = proj.pt(lm[j]);
-    ctx.beginPath();
-    ctx.moveTo(p1.x, p1.y);
-    ctx.lineTo(p2.x, p2.y);
-    ctx.stroke();
-  }
+  const drawSegmentGroup = (pairs, strokeStyle, width = 2.6) => {
+    ctx.strokeStyle = strokeStyle;
+    ctx.lineWidth = width;
+    for (const [i, j] of pairs) {
+      if (!vis(i) || !vis(j)) continue;
+      const p1 = proj.pt(lm[i]);
+      const p2 = proj.pt(lm[j]);
+      ctx.beginPath();
+      ctx.moveTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.stroke();
+    }
+  };
 
-  // Key body joint nodes
-  const bodyJoints = [11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
-  for (const idx of bodyJoints) {
-    if (!vis(idx)) continue;
-    const p = proj.pt(lm[idx]);
-    ctx.beginPath();
-    ctx.arc(p.x, p.y, 4.5, 0, Math.PI * 2);
-    ctx.fillStyle = '#fbbf24';
-    ctx.fill();
-    ctx.strokeStyle = '#0b0d11';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+  // Segmented Anatomical Skeleton: Torso (Amber), Arms (Sky), Legs (Coral)
+  ctx.save();
+  ctx.lineCap = 'round';
+  drawSegmentGroup(POSE_TORSO_CONNECTIONS, 'rgba(245, 158, 11, 0.85)', 2.8);
+  drawSegmentGroup(POSE_ARM_CONNECTIONS, 'rgba(56, 189, 248, 0.88)', 2.5);
+  drawSegmentGroup(POSE_LEG_CONNECTIONS, 'rgba(251, 146, 60, 0.90)', 2.7);
+
+  // Key body joint nodes color-coded by region
+  const jointStyles = [
+    { ids: [11, 12, 23, 24], color: '#fbbf24' }, // Torso
+    { ids: [13, 14, 15, 16], color: '#38bdf8' }, // Arms
+    { ids: [25, 26, 27, 28], color: '#fb923c' }  // Legs
+  ];
+  for (const group of jointStyles) {
+    for (const idx of group.ids) {
+      if (!vis(idx)) continue;
+      const p = proj.pt(lm[idx]);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 4.6, 0, Math.PI * 2);
+      ctx.fillStyle = group.color;
+      ctx.fill();
+      ctx.strokeStyle = '#0b0d11';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
   }
   ctx.restore();
 
   if (layers.measures) {
-    // Shoulder alignment line + tilt badge
     if (pose.shoulderTilt !== null) {
       const lSh = proj.pt(lm[11]);
       const rSh = proj.pt(lm[12]);
@@ -380,7 +393,6 @@ function drawPoseOverlay(ctx, pose, proj, layers) {
       drawCaliperLine(ctx, lSh, rSh, '#fbbf24', `ไหล่ ${sign}${pose.shoulderTilt.toFixed(1)}°`, true, 7, -15);
     }
 
-    // Hip alignment line + tilt badge
     if (pose.hipTilt !== null) {
       const lHp = proj.pt(lm[23]);
       const rHp = proj.pt(lm[24]);
@@ -388,18 +400,22 @@ function drawPoseOverlay(ctx, pose, proj, layers) {
       drawCaliperLine(ctx, lHp, rHp, '#f59e0b', `สะโพก ${sign}${pose.hipTilt.toFixed(1)}°`, true, 7, 15);
     }
 
-    // Vertical spine plumb line
     if (pose.shMid && pose.hpMid) {
       const pShMid = proj.pt(pose.shMid);
       const pHpMid = proj.pt(pose.hpMid);
       drawCaliperLine(ctx, pShMid, pHpMid, '#fde68a', `แกน ${Math.abs(pose.spineTilt).toFixed(1)}°`, true, 5);
     }
 
-    // Joint angle arcs
-    if (pose.angles.leftElbow !== null) drawJointAngleArc(ctx, lm[11], lm[13], lm[15], pose.angles.leftElbow, proj);
-    if (pose.angles.rightElbow !== null) drawJointAngleArc(ctx, lm[12], lm[14], lm[16], pose.angles.rightElbow, proj);
-    if (pose.angles.leftKnee !== null) drawJointAngleArc(ctx, lm[23], lm[25], lm[27], pose.angles.leftKnee, proj);
-    if (pose.angles.rightKnee !== null) drawJointAngleArc(ctx, lm[24], lm[26], lm[28], pose.angles.rightKnee, proj);
+    if (pose.stanceWidth !== null && vis(27) && vis(28)) {
+      const lAn = proj.pt(lm[27]);
+      const rAn = proj.pt(lm[28]);
+      drawCaliperLine(ctx, lAn, rAn, '#fb923c', `ก้าว ${Math.round(pose.stanceWidth)}`, true, 6, 15);
+    }
+
+    if (pose.angles.leftElbow !== null) drawJointAngleArc(ctx, lm[11], lm[13], lm[15], pose.angles.leftElbow, proj, '#38bdf8');
+    if (pose.angles.rightElbow !== null) drawJointAngleArc(ctx, lm[12], lm[14], lm[16], pose.angles.rightElbow, proj, '#38bdf8');
+    if (pose.angles.leftKnee !== null) drawJointAngleArc(ctx, lm[23], lm[25], lm[27], pose.angles.leftKnee, proj, '#fb923c');
+    if (pose.angles.rightKnee !== null) drawJointAngleArc(ctx, lm[24], lm[26], lm[28], pose.angles.rightKnee, proj, '#fb923c');
   }
 }
 

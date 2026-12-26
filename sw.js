@@ -1,4 +1,4 @@
-const CACHE_NAME = 'biolens-pwa-v2';
+const CACHE_NAME = 'biolens-pwa-v3';
 const APP_SHELL = [
   './',
   './index.html',
@@ -7,6 +7,7 @@ const APP_SHELL = [
   './js/geometry.js',
   './js/face-db.js',
   './js/live-tracker.js',
+  './js/actions.js',
   './js/vision.js',
   './js/renderer.js',
   './js/app.js',
