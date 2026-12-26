@@ -1,0 +1,25 @@
+{
+  "name": "BioLens — ระบบตรวจจับใบหน้า รูปร่าง และมือ",
+  "short_name": "BioLens",
+  "description": "แอปวิเคราะห์สัดส่วนใบหน้า รูปร่าง มือ เส้นวัดคำนวณแบบเรียลไทม์ พร้อมระบบจดจำใบหน้าบนเครื่อง",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#0c0e12",
+  "theme_color": "#0c0e12",
+  "orientation": "any",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

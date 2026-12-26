@@ -1,0 +1,398 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>BioLens — ตรวจจับใบหน้า รูปร่าง และมือ พร้อมเส้นวัดเรียลไทม์</title>
+  <meta name="description" content="เว็บแอป PWA สำหรับ iPad ตรวจจับใบหน้า รูปร่าง มือ เส้นวัดคำนวณแบบเรียลไทม์ พร้อมระบบจดจำและบันทึกชื่อใบหน้าในเครื่อง" />
+
+  <!-- iPadOS / iOS Standalone PWA Meta -->
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="BioLens" />
+  <meta name="theme-color" content="#0b0d11" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+
+  <!-- Typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="./css/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- ==================== CAMERA / VIEWFINDER STAGE ==================== -->
+    <main class="stage-column">
+      <header class="top-bar">
+        <div class="brand-group">
+          <div class="brand-mark">
+            <img src="./icons/icon-192.png" alt="BioLens" />
+          </div>
+          <div>
+            <h1 class="brand-title">BioLens</h1>
+            <div class="status-line">
+              <span id="statusDot" class="status-dot"></span>
+              <span id="statusText">พร้อมใช้งาน</span>
+              <span id="fpsReadout" class="mono"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="top-actions">
+          <button id="btnFlipCamera" class="icon-btn" title="สลับกล้องหน้า/หลัง" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/>
+              <path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/>
+              <circle cx="12" cy="12" r="3"/>
+              <path d="m18 22-3-3 3-3"/>
+              <path d="m6 2 3 3-3 3"/>
+            </svg>
+            <span class="btn-label">สลับกล้อง</span>
+          </button>
+
+          <button id="btnMirror" class="icon-btn active" title="กลับภาพซ้าย-ขวา (Mirror)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 3v18"/>
+              <path d="m8 7-5 5 5 5V7Z"/>
+              <path d="m16 7 5 5-5 5V7Z"/>
+            </svg>
+          </button>
+
+          <button id="btnUploadPhoto" class="icon-btn" title="วิเคราะห์จากรูปภาพ">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2"/>
+              <circle cx="9" cy="9" r="2"/>
+              <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
+            </svg>
+            <span class="btn-label">อัปโหลดรูป</span>
+          </button>
+          <input id="photoFileInput" type="file" accept="image/*" hidden />
+
+          <button id="btnFreeze" class="icon-btn" title="หยุดภาพชั่วคราว" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="6" y="4" width="4" height="16"/>
+              <rect x="14" y="4" width="4" height="16"/>
+            </svg>
+          </button>
+
+          <button id="btnTogglePanel" class="icon-btn active" title="ซ่อน/แสดงแผงค่าคำนวณ">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2"/>
+              <path d="M15 3v18"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <div id="viewfinder" class="viewfinder">
+        <video id="cameraVideo" class="mirrored" autoplay playsinline muted></video>
+        <img id="photoPreview" alt="ภาพที่กำลังวิเคราะห์" />
+        <canvas id="overlayCanvas"></canvas>
+
+        <!-- Initial Start / Permission Overlay -->
+        <div id="startOverlay" class="start-overlay">
+          <div class="start-card">
+            <div class="start-icon">
+              <img src="./icons/icon-192.png" alt="BioLens Icon" />
+            </div>
+            <h2>ระบบตรวจจับใบหน้า รูปร่าง และมือ</h2>
+            <p>
+              วิเคราะห์สัดส่วนใบหน้า ทรงหน้า ท่าทางร่างกาย โครงกระดูกมือ และจดจำชื่อใบหน้าแบบเรียลไทม์ ประมวลผลและบันทึกข้อมูลทั้งหมดไว้ในเครื่องของคุณเท่านั้น
+            </p>
+
+            <div class="start-actions">
+              <button id="btnStartCamera" class="btn-primary">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/>
+                  <circle cx="12" cy="13" r="3"/>
+                </svg>
+                เปิดกล้องและเริ่มตรวจจับ
+              </button>
+              <button id="btnStartPhoto" class="btn-secondary">
+                เลือกรูปภาพจากเครื่องเพื่อทดสอบวิเคราะห์
+              </button>
+              <button id="btnStartDemo" class="btn-secondary" style="background: transparent; border-color: var(--border-hairline); color: var(--ink-secondary); min-height: 38px; font-size: 12.5px;">
+                ลองทดสอบทันทีด้วยภาพตัวอย่าง
+              </button>
+            </div>
+
+            <div id="modelProgress" class="model-progress">
+              <div class="progress-track">
+                <div id="progressFill" class="progress-fill"></div>
+              </div>
+              <div id="progressLabel" class="progress-label">กำลังโหลดโมเดล AI...</div>
+            </div>
+
+            <div id="startError" class="start-error"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Camera & Layer Control Dock -->
+      <div class="bottom-dock">
+        <div class="layer-strip" role="group" aria-label="ตัวเลือกชั้นข้อมูล">
+          <button class="layer-pill active" data-layer="face"><span class="dot"></span>ใบหน้า</button>
+          <button class="layer-pill active" data-layer="pose"><span class="dot"></span>รูปร่าง</button>
+          <button class="layer-pill active" data-layer="hands"><span class="dot"></span>มือ</button>
+          <button class="layer-pill active" data-layer="measures"><span class="dot"></span>เส้นวัด</button>
+          <button class="layer-pill" data-layer="mesh"><span class="dot"></span>ตาข่ายละเอียด</button>
+        </div>
+
+        <div class="capture-row">
+          <button id="btnOpenSnapshots" class="snap-thumb-btn" title="ดูภาพที่ถ่ายไว้" disabled>
+            <img id="latestSnapImg" alt="ภาพล่าสุด" />
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2"/>
+              <circle cx="9" cy="9" r="2"/>
+              <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
+            </svg>
+            <span id="snapCountBadge" class="snap-count-badge">0</span>
+          </button>
+
+          <button id="btnShutter" class="shutter-btn" title="ถ่ายภาพพร้อมเส้นวัด" disabled>
+            <span class="shutter-core"></span>
+          </button>
+
+          <button id="btnSaveFaceQuick" class="dock-action-btn" title="บันทึกชื่อใบหน้าที่ตรวจพบ" disabled>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+              <circle cx="9" cy="7" r="4"/>
+              <line x1="19" y1="8" x2="19" y2="14"/>
+              <line x1="22" y1="11" x2="16" y2="11"/>
+            </svg>
+            <span>บันทึกชื่อใบหน้า</span>
+          </button>
+        </div>
+      </div>
+    </main>
+
+    <!-- ==================== REAL-TIME TELEMETRY & FACE DB PANEL ==================== -->
+    <aside id="telemetryPanel" class="telemetry-panel" aria-label="ตารางค่าคำนวณและรายชื่อใบหน้า">
+      <nav class="panel-tabs" role="tablist">
+        <button class="tab-btn active" data-tab="face" role="tab">
+          <span>ใบหน้า</span>
+          <span id="tabFaceSub" class="tab-sub">—</span>
+        </button>
+        <button class="tab-btn" data-tab="pose" role="tab">
+          <span>รูปร่าง</span>
+          <span id="tabPoseSub" class="tab-sub">—</span>
+        </button>
+        <button class="tab-btn" data-tab="hands" role="tab">
+          <span>มือ</span>
+          <span id="tabHandsSub" class="tab-sub">0 ข้าง</span>
+        </button>
+        <button class="tab-btn" data-tab="facesdb" role="tab">
+          <span>รายชื่อ</span>
+          <span id="tabDbSub" class="tab-sub">0 คน</span>
+        </button>
+      </nav>
+
+      <div class="panel-body">
+        <!-- TAB 1: FACE TELEMETRY -->
+        <section id="pane-face" class="tab-pane active">
+          <div class="identity-banner">
+            <div class="identity-info">
+              <span class="identity-label">ระบบจดจำใบหน้า</span>
+              <span id="recogName" class="identity-name">รอตรวจจับใบหน้า...</span>
+              <span id="recogMeta" class="identity-meta">หันหน้าเข้ากล้องเพื่อระบุตัวตนหรือบันทึกชื่อ</span>
+            </div>
+            <span id="recogScore" class="confidence-tag mono">—</span>
+          </div>
+
+          <div class="metric-section">
+            <div class="section-header">
+              <span>รูปหน้าและสัดส่วนโครงสร้าง</span>
+              <span id="faceShapeBadge" class="section-badge face">—</span>
+            </div>
+            <table class="metric-table">
+              <tbody>
+                <tr><td>ความยาวใบหน้า (หน้าผาก–คาง)</td><td id="mFaceLength">—</td></tr>
+                <tr><td>ความกว้างโหนกแก้ม</td><td id="mCheekWidth">—</td></tr>
+                <tr><td>ความกว้างหน้าผาก</td><td id="mForeheadWidth">—</td></tr>
+                <tr><td>ความกว้างกราม</td><td id="mJawWidth">—</td></tr>
+                <tr><td>อัตราส่วน ยาว : กว้าง (Golden 1.62)</td><td id="mFaceRatio">—</td></tr>
+                <tr><td>ความใกล้เคียง Golden Ratio</td><td id="mGoldenScore">—</td></tr>
+                <tr><td>ความสมมาตรซ้าย–ขวา</td><td id="mFaceSymmetry">—</td></tr>
+              </tbody>
+            </table>
+            <div class="thirds-widget">
+              <div class="thirds-label-row">
+                <span>สัดส่วน 3 ส่วน (บน / กลาง / ล่าง)</span>
+                <span id="mThirdsText" class="mono">— / — / —</span>
+              </div>
+              <div class="thirds-bar">
+                <div id="thirdUpper" class="thirds-seg upper" style="width: 33.3%"></div>
+                <div id="thirdMid" class="thirds-seg mid" style="width: 33.3%"></div>
+                <div id="thirdLower" class="thirds-seg lower" style="width: 33.4%"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="metric-section">
+            <div class="section-header">
+              <span>ตา คิ้ว จมูก ปาก และมุมศีรษะ</span>
+              <span id="headPoseBadge" class="section-badge">—</span>
+            </div>
+            <table class="metric-table">
+              <tbody>
+                <tr><td>ระยะห่างระหว่างรูม่านตา (IPD)</td><td id="mIPD">—</td></tr>
+                <tr><td>ความกว้างตา (ซ้าย / ขวา)</td><td id="mEyeWidths">—</td></tr>
+                <tr><td>อัตราเปิดตา EAR (ซ้าย / ขวา)</td><td id="mEyeOpen">—</td></tr>
+                <tr><td>ระยะคิ้ว–ตา (ซ้าย / ขวา)</td><td id="mBrowGap">—</td></tr>
+                <tr><td>ขนาดจมูก (ยาว × กว้าง)</td><td id="mNoseDim">—</td></tr>
+                <tr><td>ความกว้างปาก / ระยะเปิดปาก</td><td id="mMouthDim">—</td></tr>
+                <tr><td>มุมศีรษะ (เอียง / หัน / ก้ม-เงย)</td><td id="mHeadAngles">—</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- TAB 2: BODY / POSE TELEMETRY -->
+        <section id="pane-pose" class="tab-pane">
+          <div class="metric-section">
+            <div class="section-header">
+              <span>แนวสมดุลร่างกาย (33 จุด)</span>
+              <span id="postureBadge" class="section-badge body">—</span>
+            </div>
+            <table class="metric-table">
+              <tbody>
+                <tr><td>ความกว้างไหล่</td><td id="mShoulderWidth">—</td></tr>
+                <tr><td>ความเอียงระดับไหล่</td><td id="mShoulderTilt">—</td></tr>
+                <tr><td>ความกว้างสะโพก</td><td id="mHipWidth">—</td></tr>
+                <tr><td>ความเอียงระดับสะโพก</td><td id="mHipTilt">—</td></tr>
+                <tr><td>อัตราส่วน ไหล่ : สะโพก</td><td id="mShoulderHipRatio">—</td></tr>
+                <tr><td>ความเอียงแกนลำตัวจากแนวดิ่ง</td><td id="mSpineTilt">—</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="metric-section">
+            <div class="section-header">
+              <span>มุมข้อต่อสำคัญ</span>
+              <span class="section-badge">องศา (°)</span>
+            </div>
+            <table class="metric-table">
+              <tbody>
+                <tr><td>ข้อศอกซ้าย / ขวา</td><td id="mElbowAngles">—</td></tr>
+                <tr><td>หัวไหล่ซ้าย / ขวา</td><td id="mShoulderAngles">—</td></tr>
+                <tr><td>สะโพกซ้าย / ขวา</td><td id="mHipAngles">—</td></tr>
+                <tr><td>หัวเข่าซ้าย / ขวา</td><td id="mKneeAngles">—</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- TAB 3: HANDS TELEMETRY -->
+        <section id="pane-hands" class="tab-pane">
+          <div id="handsContainer" class="face-list">
+            <div class="empty-state">
+              ยกมือขึ้นหน้ากล้องเพื่อวัดโครงกระดูก 21 จุด ระยะห่างนิ้ว และมุมงอนิ้ว
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: SAVED FACES REGISTRY (IndexedDB) -->
+        <section id="pane-facesdb" class="tab-pane">
+          <div class="db-toolbar">
+            <button id="btnSaveFaceFromDb" class="btn-primary" disabled>
+              + บันทึกใบหน้าที่ตรวจพบตอนนี้
+            </button>
+
+            <div class="db-actions-row">
+              <button id="btnExportFaces" class="btn-secondary">ส่งออกรายชื่อ (JSON)</button>
+              <button id="btnImportFaces" class="btn-secondary">นำเข้ารายชื่อ</button>
+              <input id="importJsonInput" type="file" accept="application/json" hidden />
+            </div>
+
+            <div class="threshold-box">
+              <div class="threshold-header">
+                <span>เกณฑ์ความแม่นยำในการจดจำ</span>
+                <span id="thresholdVal" class="mono">74%</span>
+              </div>
+              <input id="thresholdSlider" type="range" min="55" max="92" value="74" step="1" />
+            </div>
+          </div>
+
+          <div id="savedFacesList" class="face-list">
+            <div class="empty-state">
+              ยังไม่มีใบหน้าที่บันทึกไว้ในเครื่องนี้<br />
+              หันหน้าเข้ากล้องแล้วกด <strong>บันทึกชื่อใบหน้า</strong>
+            </div>
+          </div>
+        </section>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ==================== MODAL: SAVE / ENROLL FACE ==================== -->
+  <div id="saveFaceModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="saveModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="saveModalTitle">บันทึกชื่อใบหน้าลงในเครื่อง</h3>
+        <button id="btnCloseSaveModal" class="mini-btn" aria-label="ปิด">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="enroll-preview-row">
+          <img id="enrollThumb" alt="ภาพใบหน้าที่จะบันทึก" />
+          <div>
+            <div style="font-weight: 600; font-size: 14px;" id="enrollShapeSummary">พร้อมบันทึกโปรไฟล์ใบหน้า</div>
+            <div style="font-size: 12px; color: var(--ink-secondary); margin-top: 3px;">
+              บันทึกเฉพาะในเครื่องนี้ (IndexedDB) ไม่ส่งข้อมูลออกนอกเครื่อง
+            </div>
+          </div>
+        </div>
+
+        <div class="mode-switch" id="enrollModeSwitch">
+          <button type="button" data-mode="new" class="active">สร้างบุคคลใหม่</button>
+          <button type="button" data-mode="existing">เพิ่มตัวอย่างให้คนเดิม</button>
+        </div>
+
+        <div id="enrollNewFields" class="field-group">
+          <label for="faceNameInput">ชื่อที่ต้องการบันทึก</label>
+          <input id="faceNameInput" class="text-input" type="text" maxlength="60" placeholder="เช่น มิ้นท์, คุณสมชาย, พี่เอก" autocomplete="off" />
+          <label for="faceNoteInput" style="margin-top: 6px;">หมายเหตุ (ไม่บังคับ)</label>
+          <input id="faceNoteInput" class="text-input" type="text" maxlength="100" placeholder="เช่น แผนกออกแบบ / สวมแว่น" autocomplete="off" />
+        </div>
+
+        <div id="enrollExistingFields" class="field-group" style="display: none;">
+          <label for="existingFaceSelect">เลือกบุคคลเพื่อเพิ่มมุมใบหน้า (ช่วยให้จำแม่นขึ้น)</label>
+          <select id="existingFaceSelect" class="select-input"></select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnCancelSaveFace" class="btn-secondary">ยกเลิก</button>
+        <button id="btnConfirmSaveFace" class="btn-primary">บันทึกใบหน้า</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: SNAPSHOT GALLERY & EXPORT ==================== -->
+  <div id="snapshotModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="snapModalTitle">
+    <div class="modal-card wide">
+      <div class="modal-header">
+        <h3 id="snapModalTitle">ภาพถ่ายพร้อมเส้นวัดและค่าคำนวณ</h3>
+        <button id="btnCloseSnapModal" class="mini-btn" aria-label="ปิด">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="snapshot-stage">
+          <img id="activeSnapImg" alt="ภาพที่บันทึกพร้อมเส้นวัด" />
+        </div>
+        <div id="snapMetaLine" class="status-line mono"></div>
+        <div id="snapshotStrip" class="snapshot-strip"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btnDownloadReport" class="btn-secondary">บันทึกค่าคำนวณ (JSON)</button>
+        <button id="btnShareSnap" class="btn-secondary">แชร์ / บันทึกลงรูปภาพ</button>
+        <button id="btnDownloadSnap" class="btn-primary">ดาวน์โหลดภาพ PNG</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>
